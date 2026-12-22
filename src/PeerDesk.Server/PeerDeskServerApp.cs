@@ -40,6 +40,8 @@ public sealed class DeviceRegistration
 public sealed class SessionState
 {
     public MediaState Media { get; } = new();
+    public bool ViewerCadenceV1 { get; init; }
+    public bool SecureCadenceV1 { get; set; }
     public string SessionId { get; init; } = string.Empty;
     public string InitiatorDeviceId { get; init; } = string.Empty;
     public string TargetDeviceId { get; init; } = string.Empty;
@@ -55,6 +57,7 @@ public sealed class SessionState
     public bool AutoApprovalEligible { get; set; }
     // Set when approved through decision mode "password"; Connect rechecks proof/revision/epoch.
     public bool AutoApproved { get; set; }
+    public string? RoomMode { get; init; }
 }
 
 public static class SessionStatus
@@ -192,6 +195,21 @@ public static class PeerDeskServerApp
         var regIpTimes = new ConcurrentDictionary<string, List<DateTimeOffset>>(StringComparer.Ordinal);
         // Single lock for all state mutations.
         var stateLock = new object();
+        // Never include guests in registry snapshots, owner APIs or legacy device authentication.
+        var guests = new ConcurrentDictionary<string, DeviceRegistration>();
+        bool Participant(string id) => devices.ContainsKey(id) || guests.ContainsKey(id);
+        bool FindParticipant(string id, out DeviceRegistration value) =>
+            devices.TryGetValue(id,out value!) || guests.TryGetValue(id,out value!);
+        var lobby = new RoomLobby(stateLock,()=>options.Clock.UtcNow,Participant,id=>{
+            if(guests.TryRemove(id,out _))deviceOpTimes.TryRemove(id,out _);
+            foreach(var session in sessions.Values)
+                if(session.RoomMode!=null&&!SessionStatus.IsTerminal(session.Status)&&
+                    (session.InitiatorDeviceId==id||session.TargetDeviceId==id)){
+                    session.Status=SessionStatus.Revoked;
+                    session.StatusChangedAt=options.Clock.UtcNow;
+                    session.Media.Stop();
+                }
+        });
         var peerPresence = new PeerPresenceState(5000, options.MaxDevices);
         var ownerFeature = options.OwnerFeature is null ? null : new OwnerFeature(options.OwnerFeature, cert, options.Clock);
         var directoryFeature = options.DirectoryFeature is null ? null : new DirectoryFeature(options.DirectoryFeature, options.Clock);
@@ -208,6 +226,7 @@ public static class PeerDeskServerApp
                     if (!SessionStatus.IsTerminal(session.Status)) { session.Status = SessionStatus.Revoked; session.StatusChangedAt = options.Clock.UtcNow; }
                     session.Media.Stop();
                 }
+                lobby.Remove(id);
                 deviceOpTimes.TryRemove(id, out _);
                 return true;
             } });
@@ -215,7 +234,7 @@ public static class PeerDeskServerApp
 
         // ── Helpers ────────────────────────────────────────────────────────────
 
-        bool AuthenticateDevice(HttpContext ctx, out string authenticatedDeviceId)
+        bool AuthenticateDevice(HttpContext ctx, out string authenticatedDeviceId, bool allowGuests=false)
         {
             authenticatedDeviceId = string.Empty;
             if (!ctx.Request.Headers.TryGetValue("Authorization", out var authHeader))
@@ -232,6 +251,16 @@ public static class PeerDeskServerApp
             // Compare SHA-256(presented bearer) against stored 32-byte hashes in constant time.
             byte[] presentedHash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
 
+            if(allowGuests){
+                lock(stateLock){
+                    lobby.Sweep();
+                    foreach(var guest in guests.Values)
+                        if(lobby.Joined(guest.DeviceId)&&CryptographicOperations.FixedTimeEquals(guest.TokenHash,presentedHash)){
+                            authenticatedDeviceId=guest.DeviceId;
+                            return true;
+                        }
+                }
+            }
             foreach (var d in devices.Values)
             {
                 if (d.TokenHash.Length == presentedHash.Length &&
@@ -314,6 +343,7 @@ public static class PeerDeskServerApp
         // but never reuses a session ID.
         void CleanExpiredSessions()
         {
+            lobby.Sweep();
             var now = options.Clock.UtcNow;
             foreach (var s in sessions.Values)
             {
@@ -359,12 +389,13 @@ public static class PeerDeskServerApp
 
         SessionResponse ToResponse(SessionState s) =>
             new(s.SessionId, s.InitiatorDeviceId, s.TargetDeviceId, s.Status, s.CreatedAt,
-                s.AuthorizationKind, s.AuthorizationRevision, s.RuntimeEpoch, s.AutoApprovalEligible);
+                s.AuthorizationKind, s.AuthorizationRevision, s.RuntimeEpoch, s.AutoApprovalEligible) { RoomMode=s.RoomMode };
 
         // Creates a new Pending session. passwordVerified binds the target's active runtime epoch
         // (if any) so the target may one-shot auto approve. Must be called under stateLock.
-        IResult CreateSession(string initiatorId, DeviceRegistration target, string kind, long revision, bool passwordVerified)
+        IResult CreateSession(HttpContext requestContext, string initiatorId, DeviceRegistration target, string kind, long revision, bool passwordVerified, string? roomMode=null)
         {
+            if(roomMode==null&&(lobby.Joined(initiatorId)||lobby.Joined(target.DeviceId)))return Results.StatusCode(403);
             if (sessions.Count >= options.MaxSessions)
                 return Results.StatusCode(429);
             var now = options.Clock.UtcNow;
@@ -372,11 +403,13 @@ public static class PeerDeskServerApp
             string sessionId = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
             var session = new SessionState
             {
+                ViewerCadenceV1 = requestContext.Request.Headers["X-PeerDesk-Cadence"].ToString()=="1",
                 SessionId = sessionId,
                 InitiatorDeviceId = initiatorId,
                 TargetDeviceId = target.DeviceId,
                 Status = SessionStatus.Pending,
                 CreatedAt = now,
+                RoomMode = roomMode,
                 AuthorizationKind = kind,
                 AuthorizationRevision = revision,
                 RuntimeEpoch = epoch,
@@ -520,7 +553,7 @@ public static class PeerDeskServerApp
                 for (int attempt = 0; attempt < DeviceIdGenerator.MaxCollisionRetries; attempt++)
                 {
                     string candidateId = DeviceIdGenerator.NewId();
-                    if (!devices.ContainsKey(candidateId))
+                    if (!Participant(candidateId))
                     {
                         deviceId = candidateId;
                         break;
@@ -549,6 +582,69 @@ public static class PeerDeskServerApp
                 // NOTE: token and plainPassword are returned in the response only – never written to logs.
                 ctx.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new RegisterResponse(deviceId, token, plainPassword, prepared.ExpiresAt, reg.PasswordCredential.Generation));
+            }
+        });
+
+        // Bound both verifier work and transient identities. Discard failed reservations.
+        var guestAttempts = new Dictionary<string,Queue<DateTimeOffset>>();
+        app.MapPost("/api/v2/rooms/guest", async Task<IResult> (HttpContext ctx,RoomLobby.Entry? req)=>{
+            ctx.Response.Headers.CacheControl="no-store";
+            var ip=ctx.Connection.RemoteIpAddress?.MapToIPv6().ToString()??"unknown";
+            var token=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            var id=DeviceIdGenerator.NewId();
+            lock(stateLock){
+                lobby.Sweep(true);
+                var now=options.Clock.UtcNow;
+                foreach(var pair in guestAttempts.ToArray()){
+                    while(pair.Value.Count>0&&now-pair.Value.Peek()>=RegRateWindow)pair.Value.Dequeue();
+                    if(pair.Value.Count==0)guestAttempts.Remove(pair.Key);
+                }
+                if(!guestAttempts.TryGetValue(ip,out var times)){
+                    if(guestAttempts.Count>=1024)return Results.StatusCode(429);
+                    guestAttempts[ip]=times=new();
+                }
+                if(times.Count>=10||guests.Count>=Math.Min(512,options.MaxDevices))return Results.StatusCode(429);
+                times.Enqueue(now);
+                if(Participant(id)||sessions.Values.Any(s=>s.InitiatorDeviceId==id||s.TargetDeviceId==id))
+                    return Results.StatusCode(503);
+                guests[id]=new DeviceRegistration{DeviceId=id,RegisteredAt=now,
+                    TokenHash=SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))};
+            }
+            try {return await lobby.Enter(id,req,ctx.RequestAborted,token);}
+            finally {lock(stateLock){if(!lobby.Joined(id))guests.TryRemove(id,out _);}}
+        });
+
+        app.MapPost("/api/v2/rooms/enter", async Task<IResult> (HttpContext ctx, RoomLobby.Entry? req) =>
+        {
+            ctx.Response.Headers.CacheControl="no-store";
+            if(!AuthenticateDevice(ctx,out var id))return Results.Unauthorized();
+            if(!DeviceRateGuard(id))return Results.StatusCode(429);
+            return await lobby.Enter(id,req,ctx.RequestAborted);
+        });
+        foreach(bool leave in new[]{false,true})
+            app.MapPost(leave?"/api/v2/rooms/leave":"/api/v2/rooms/pulse", (HttpContext ctx,RoomLobby.Ticket? ticket)=>{
+                ctx.Response.Headers.CacheControl="no-store";
+                if(!AuthenticateDevice(ctx,out var id,true))return Results.Unauthorized();
+                if(!DeviceRateGuard(id))return Results.StatusCode(429);
+                return lobby.Visit(id,ticket,leave);
+            });
+        app.MapPost("/api/v2/rooms/request", (HttpContext ctx,RoomLobby.Request? req)=>{
+            if(!AuthenticateDevice(ctx,out var id,true))return Results.Unauthorized();
+            if(!DeviceRateGuard(id))return Results.StatusCode(429);
+            if(req==null||string.IsNullOrEmpty(req.Target)||req.Target==id||req.Mode is not ("view" or "control"))return Results.BadRequest();
+            lock(stateLock){
+                lobby.Sweep(true);
+                CleanExpiredSessions();
+                PruneTerminalSessions();
+                if(!Participant(id)||!FindParticipant(req.Target,out var target)||
+                    !lobby.Together(id,req.Target,req.RoomId))return Results.StatusCode(403);
+                if(sessions.Values.Any(s=>s.InitiatorDeviceId==id&&s.TargetDeviceId==req.Target&&!SessionStatus.IsTerminal(s.Status)))
+                    return Results.Conflict();
+                var now=options.Clock.UtcNow;
+                target.BlankRequestTimes.RemoveAll(t=>now-t>BlankRateWindow);
+                if(target.BlankRequestTimes.Count>=BlankRateMaxPerWindow)return Results.StatusCode(429);
+                target.BlankRequestTimes.Add(now);
+                return CreateSession(ctx,id,target,AuthorizationKinds.Manual,0,false,req.Mode);
             }
         });
 
@@ -606,6 +702,10 @@ public static class PeerDeskServerApp
             if (targetId.Length == 0 || targetId.Length > MaxDeviceIdLength)
                 return Results.BadRequest("TargetDeviceId is invalid.");
 
+            lock(stateLock){
+                lobby.Sweep();
+                if(lobby.Joined(initiatorId)||lobby.Joined(targetId))return Results.StatusCode(403);
+            }
             // Self-request check before password validation (400 preserved).
             if (initiatorId == targetId)
                 return Results.BadRequest("Cannot request a session to self.");
@@ -633,7 +733,7 @@ public static class PeerDeskServerApp
                     if (manualTarget.BlankRequestTimes.Count >= BlankRateMaxPerWindow)
                         return Results.StatusCode(429);
                     manualTarget.BlankRequestTimes.Add(blankNow);
-                    return CreateSession(initiatorId, manualTarget, AuthorizationKinds.Manual, 0, passwordVerified: false);
+                    return CreateSession(ctx,initiatorId, manualTarget, AuthorizationKinds.Manual, 0, passwordVerified: false);
                 }
             }
 
@@ -657,7 +757,7 @@ public static class PeerDeskServerApp
                     return Results.StatusCode(429);
 
                 if (targetDevice.PasswordCredential.MatchesTemporary(password, now))
-                    return CreateSession(initiatorId, targetDevice, AuthorizationKinds.TemporaryPassword,
+                    return CreateSession(ctx,initiatorId, targetDevice, AuthorizationKinds.TemporaryPassword,
                         targetDevice.PasswordCredential.Generation, passwordVerified: true);
 
                 // Reserve the single charge before the KDF so in-flight attempts stay bounded;
@@ -691,7 +791,7 @@ public static class PeerDeskServerApp
                 current.PasswordCredential.RefundFailedAttempt(reservation);
                 CleanExpiredSessions();
                 PruneTerminalSessions();
-                return CreateSession(initiatorId, current, AuthorizationKinds.FixedPassword,
+                return CreateSession(ctx,initiatorId, current, AuthorizationKinds.FixedPassword,
                     current.FixedPassword.Revision, passwordVerified: true);
             }
         });
@@ -880,7 +980,7 @@ public static class PeerDeskServerApp
 
         app.MapGet("/api/v1/sessions/pending", (HttpContext ctx) =>
         {
-            if (!AuthenticateDevice(ctx, out var deviceId))
+            if (!AuthenticateDevice(ctx,out var deviceId,true))
                 return Results.Unauthorized();
             if (!DeviceRateGuard(deviceId))
                 return Results.StatusCode(429);
@@ -900,14 +1000,14 @@ public static class PeerDeskServerApp
         // Bounded by MaxSessions; never renews TTL or media activity.
         app.MapGet("/api/v1/sessions/snapshot", (HttpContext ctx) =>
         {
-            if (!AuthenticateDevice(ctx, out var deviceId))
+            if (!AuthenticateDevice(ctx,out var deviceId,true))
                 return Results.Unauthorized();
             if (!DeviceRateGuard(deviceId))
                 return Results.StatusCode(429);
 
             lock (stateLock)
             {
-                if (!devices.ContainsKey(deviceId)) return Results.Unauthorized();
+                if (!Participant(deviceId)) return Results.Unauthorized();
                 CleanExpiredSessions();
                 var snapshot = sessions.Values
                     .Where(s => s.InitiatorDeviceId == deviceId || s.TargetDeviceId == deviceId)
@@ -922,7 +1022,7 @@ public static class PeerDeskServerApp
 
         app.MapPost("/api/v1/sessions/decision", (HttpContext ctx, DecisionRequest? req) =>
         {
-            if (!AuthenticateDevice(ctx, out var deviceId))
+            if (!AuthenticateDevice(ctx,out var deviceId,true))
                 return Results.Unauthorized();
             if (!DeviceRateGuard(deviceId))
                 return Results.StatusCode(429);
@@ -978,7 +1078,7 @@ public static class PeerDeskServerApp
 
         app.MapPost("/api/v1/sessions/connect", (HttpContext ctx, ConnectRequest? req) =>
         {
-            if (!AuthenticateDevice(ctx, out var deviceId))
+            if (!AuthenticateDevice(ctx,out var deviceId,true))
                 return Results.Unauthorized();
             if (!DeviceRateGuard(deviceId))
                 return Results.StatusCode(429);
@@ -1005,7 +1105,7 @@ public static class PeerDeskServerApp
                 if (session.Status != SessionStatus.Approved)
                     return Results.BadRequest("Session is not in Approved state.");
 
-                if (!devices.TryGetValue(session.TargetDeviceId, out var target))
+                if (!FindParticipant(session.TargetDeviceId, out var target))
                     return Results.NotFound();
 
                 var now = options.Clock.UtcNow;
@@ -1015,7 +1115,7 @@ public static class PeerDeskServerApp
 
                 // Fixed-password Connect does not invalidate the temporary password;
                 // temporary and manual Connect keep the durable invalidation.
-                if (session.AuthorizationKind != AuthorizationKinds.FixedPassword)
+                if (!guests.ContainsKey(target.DeviceId) && session.AuthorizationKind != AuthorizationKinds.FixedPassword)
                 {
                     // Generation overflow fails closed before any state mutation.
                     if (!target.PasswordCredential.CanAdvanceGeneration)
@@ -1029,7 +1129,7 @@ public static class PeerDeskServerApp
                 }
 
                 session.Status = SessionStatus.Connected;
-                peerPresence.RememberApprovedPair(session.InitiatorDeviceId, session.TargetDeviceId);
+                if(session.RoomMode==null)peerPresence.RememberApprovedPair(session.InitiatorDeviceId, session.TargetDeviceId);
                 session.StatusChangedAt = now;
                 session.LastMediaActivityAt = now;
 
@@ -1051,7 +1151,7 @@ public static class PeerDeskServerApp
 
         app.MapPost("/api/v1/sessions/revoke", (HttpContext ctx, RevokeRequest? req) =>
         {
-            if (!AuthenticateDevice(ctx, out var deviceId))
+            if (!AuthenticateDevice(ctx,out var deviceId,true))
                 return Results.Unauthorized();
             if (!DeviceRateGuard(deviceId))
                 return Results.StatusCode(429);
@@ -1092,9 +1192,9 @@ public static class PeerDeskServerApp
         {
             lock (stateLock)
             {
-                if (!devices.ContainsKey(id)) return false;
+                if (!Participant(id)) return false;
                 var now = options.Clock.UtcNow;
-                foreach (var stale in sharedMediaRates.Where(p => !devices.ContainsKey(p.Key) ||
+                foreach (var stale in sharedMediaRates.Where(p => !Participant(p.Key) ||
                     now - p.Value.Start >= TimeSpan.FromMinutes(1)).Select(p => p.Key).ToArray())
                     sharedMediaRates.Remove(stale);
                 if (!sharedMediaRates.TryGetValue(id, out var bucket) ||
@@ -1106,11 +1206,11 @@ public static class PeerDeskServerApp
             }
         }
         MediaRelay.Map(app, stateLock, sessions,
-            context => AuthenticateDevice(context, out var id) ? id : null,
+            context => AuthenticateDevice(context, out var id,true) ? id : null,
             CleanExpiredSessions, options.Clock, SharedMediaRate);
         OpaqueSessionRelay.Map(app, stateLock,
-            context => AuthenticateDevice(context, out var id) ? id : null,
-            id => devices.ContainsKey(id),
+            context => AuthenticateDevice(context, out var id,true) ? id : null,
+            id => Participant(id),
             sid => sessions.TryGetValue(sid, out var session) ? session : null,
             CleanExpiredSessions, (context, id) => SharedMediaRate(id),
             () => options.Clock.UtcNow, options.MaxSessions);

@@ -19,7 +19,10 @@ namespace PeerDesk.Windows
     internal sealed class MediaLease { public long Generation; public int LeaseMs; }
     internal sealed class FramePacket
     {
+        // Packed deflated BGR24 instead of JPEG only when Lossless is negotiated and set.
         public byte[] Jpeg { get; set; }
+        internal bool Lossless,Video,VideoStart,MoreVideo;
+        internal int ActualQuality,EncodeAttempts;
         public int Width { get; set; }
         public int Height { get; set; }
         public long Sequence { get; set; }
@@ -73,8 +76,8 @@ namespace PeerDesk.Windows
         public long Generation; public int MinFrameIntervalMs; public bool InputLeasePollSupported;
         public bool Negotiated { get { return InputLeasePollSupported&&MinFrameIntervalMs>0; } }
         public int StatefulInputVersion; public int InputPollIntervalMs; public int MediaOptimizationVersion;
-        public int CaptureLeaseVersion; public int CaptureLeaseMs;
-        public bool CaptureLeased { get { return CaptureLeaseVersion==MediaWire.CaptureLeaseVersion1&&CaptureLeaseMs==MediaWire.CaptureLeaseMs&&MinFrameIntervalMs==MediaWire.MinFrameIntervalFloorMs; } }
+        public int CaptureLeaseVersion; public int CaptureLeaseMs; public bool ScreenCadenceV1;
+        public bool CaptureLeased { get { return CaptureLeaseVersion==MediaWire.CaptureLeaseVersion1&&CaptureLeaseMs==MediaWire.CaptureLeaseMs&&MinFrameIntervalMs==(ScreenCadenceV1?34:MediaWire.MinFrameIntervalFloorMs); } }
         // Stateful only with strict version 1 + 50ms poll on top of the negotiated lease poll; anything else stays legacy 100ms.
         public bool Stateful { get { return Negotiated&&StatefulInputVersion==1&&InputPollIntervalMs==MediaWire.StatefulInputPollIntervalMs; } }
     }
@@ -244,8 +247,13 @@ namespace PeerDesk.Windows
             object optimization; long ov=0;
             if(d.TryGetValue("mediaOptimizationVersion",out optimization)&&(!StrictInteger(optimization,out ov)||(ov!=0&&ov!=1)))throw new InvalidOperationException("invalid mediaOptimizationVersion");
             caps.MediaOptimizationVersion=(int)ov;
+            if(d.ContainsKey("screenCadenceVersion")){
+                if(StrictField(d,"screenCadenceVersion")!=1||StrictField(d,"captureLeaseVersion")!=1)
+                    throw new InvalidOperationException("Invalid screen cadence capability");
+                caps.ScreenCadenceV1=true;
+            }
             object v; bool hasInterval=d.TryGetValue("minFrameIntervalMs",out v);
-            if(hasInterval) { long ms; if(!StrictInteger(v,out ms)||ms<(ov==1?OptimizedFrameIntervalMs:MinFrameIntervalFloorMs)||ms>MinFrameIntervalCeilingMs)throw new InvalidOperationException("invalid minFrameIntervalMs capability"); caps.MinFrameIntervalMs=(int)ms; }
+            if(hasInterval) { long ms; if(!StrictInteger(v,out ms)||ms<(caps.ScreenCadenceV1?34:ov==1?OptimizedFrameIntervalMs:MinFrameIntervalFloorMs)||ms>MinFrameIntervalCeilingMs)throw new InvalidOperationException("invalid minFrameIntervalMs capability"); caps.MinFrameIntervalMs=(int)ms; }
             object s;
             if(d.TryGetValue("inputLeasePollSupported",out s)) { if(!(s is bool))throw new InvalidOperationException("invalid inputLeasePollSupported capability"); caps.InputLeasePollSupported=(bool)s; }
             if(caps.InputLeasePollSupported&&!hasInterval)throw new InvalidOperationException("inputLeasePollSupported requires minFrameIntervalMs");
@@ -264,7 +272,7 @@ namespace PeerDesk.Windows
             if(clv==CaptureLeaseVersion1) {
                 long cms; if(!hasCaptureMs||!StrictInteger(cm,out cms)||cms!=CaptureLeaseMs)throw new InvalidOperationException("captureLeaseVersion 1 requires captureLeaseMs 250");
                 caps.CaptureLeaseMs=(int)cms;
-                if(ov!=1||!caps.Stateful||caps.MinFrameIntervalMs!=MinFrameIntervalFloorMs)throw new InvalidOperationException("captureLeaseVersion 1 requires optimized stateful v1/100ms frame interval");
+                if(ov!=1||!caps.Stateful||!caps.CaptureLeased)throw new InvalidOperationException("invalid strict capture cadence");
             } else {
                 if(hasCaptureMs)throw new InvalidOperationException("captureLeaseMs without captureLeaseVersion 1");
                 if(ov==1&&(!caps.Stateful||caps.MinFrameIntervalMs!=OptimizedFrameIntervalMs))throw new InvalidOperationException("optimized media requires stateful v1/50ms frame interval");
@@ -277,7 +285,7 @@ namespace PeerDesk.Windows
         internal Task<FramePacket> GetFrameForDisplayAsync(string sessionId,CancellationToken ct,long previousGeneration,long previousSequence) { return GetFrameCoreAsync(sessionId,ct,previousGeneration,previousSequence,false); }
         private async Task<FramePacket> GetFrameCoreAsync(string sessionId,CancellationToken ct,long previousGeneration,long previousSequence,bool decode)
         {
-            if(Secure!=null)return await Secure.GetFrameAsync(ct,previousGeneration,previousSequence).ConfigureAwait(false);
+            if(Secure!=null)return await Secure.ReadLatestAsync(ct,previousGeneration,previousSequence,!decode).ConfigureAwait(false);
             var r=await client.SendMediaAsync("GET",Path(sessionId)+"/frame",null,null,ct).ConfigureAwait(false);
             if(r.StatusCode==204)return null;
             if(!String.Equals(r.ContentType,"image/jpeg",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("frame content type must be image/jpeg");
@@ -453,6 +461,80 @@ namespace PeerDesk.Windows
         }
     }
 
+    // Session-local exact comparison of fresh authorized captures. No inter-frame dependencies.
+    internal sealed class StillFrameEncoder : IDisposable
+    {
+        byte[] pixels,encoded;
+        int width,height,repeats;
+        bool attempted;
+        [DllImport("msvcrt.dll",CallingConvention=CallingConvention.Cdecl)]
+        static extern int memcmp(IntPtr current,[In] byte[] previous,UIntPtr length);
+        internal bool Observe(Bitmap bitmap){
+            int w=bitmap.Width,h=bitmap.Height,row=w*3;
+            if(w>1920||h>1080)throw new InvalidDataException("Invalid capture dimensions");
+            var data=bitmap.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
+            try{
+                bool same=pixels!=null&&width==w&&height==h;
+                if(same&&data.Stride==row)same=memcmp(data.Scan0,pixels,(UIntPtr)(uint)pixels.Length)==0;
+                else if(same){
+                    var scratch=new byte[row];
+                    for(int y=0;y<h&&same;y++){
+                        Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),scratch,0,row);
+                        for(int x=0;x<row;x++)if(scratch[x]!=pixels[y*row+x]){same=false;break;}
+                    }
+                }
+                if(same){repeats=Math.Min(100,repeats+1);return true;}
+                if(pixels==null||pixels.Length!=row*h){Dispose();pixels=new byte[row*h];}
+                width=w;height=h;repeats=0;attempted=false;encoded=null;
+                if(data.Stride==row)Marshal.Copy(data.Scan0,pixels,0,pixels.Length);
+                else for(int y=0;y<h;y++)Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),pixels,y*row,row);
+                return false;
+            }finally{bitmap.UnlockBits(data);}
+        }
+        internal bool Stable {get{return repeats>=3;}}
+        internal FramePacket Refine(long gen,long seq,int budget){
+            if(!Stable)return null;
+            if(!attempted){
+                attempted=true;
+                using(var stream=new MemoryStream()){
+                    using(var zip=new System.IO.Compression.DeflateStream(stream,System.IO.Compression.CompressionLevel.Fastest,true)){
+                        for(int i=0;i<pixels.Length;i+=65536){
+                            zip.Write(pixels,i,Math.Min(65536,pixels.Length-i));
+                            if(stream.Length>budget)return null;
+                        }
+                    }
+                    if(stream.Length<=budget)encoded=stream.ToArray();
+                }
+            }
+            return encoded==null||encoded.Length>budget?null:new FramePacket{Generation=gen,Sequence=seq,Width=width,Height=height,Jpeg=encoded,Lossless=true};
+        }
+        internal static Bitmap Decode(FramePacket f){
+            if(!f.Lossless||f.Width<1||f.Height<1||f.Width>1920||f.Height>1080||f.Jpeg==null||f.Jpeg.Length<1||f.Jpeg.Length>524000)
+                throw new InvalidDataException("Invalid still bounds");
+            int row=f.Width*3;
+            var raw=new byte[row*f.Height];
+            using(var stream=new MemoryStream(f.Jpeg,false))
+            using(var zip=new System.IO.Compression.DeflateStream(stream,System.IO.Compression.CompressionMode.Decompress)){
+                for(int offset=0;offset<raw.Length;){
+                    int n=zip.Read(raw,offset,raw.Length-offset);
+                    if(n==0)throw new InvalidDataException("Truncated still");
+                    offset+=n;
+                }
+                if(zip.ReadByte()!=-1)throw new InvalidDataException("Oversize still");
+            }
+            var result=new Bitmap(f.Width,f.Height,PixelFormat.Format24bppRgb);
+            try{
+                var data=result.LockBits(new Rectangle(0,0,f.Width,f.Height),ImageLockMode.WriteOnly,PixelFormat.Format24bppRgb);
+                try{
+                    if(data.Stride==row)Marshal.Copy(raw,0,data.Scan0,raw.Length);
+                    else for(int y=0;y<f.Height;y++)Marshal.Copy(raw,y*row,IntPtr.Add(data.Scan0,y*data.Stride),row);
+                }finally{result.UnlockBits(data);}
+                return result;
+            }catch{result.Dispose();throw;}
+        }
+        public void Dispose(){if(pixels!=null)Array.Clear(pixels,0,pixels.Length);pixels=null;encoded=null;repeats=0;attempted=false;}
+    }
+
     internal sealed class MediaSharingSession : IDisposable
     {
         private readonly ControlPlaneClient host; private readonly string sessionId; private readonly CaptureScope scope;
@@ -468,7 +550,7 @@ namespace PeerDesk.Windows
         }
         internal void AttachSecure(SecureSessionAdapter value){
             if(running||value==null||!value.Ready||value.Descriptor.SharingGeneration!=generation)throw new InvalidOperationException("Secure sharing is not confirmed for this generation.");
-            if(preparedCaps!=null&&preparedCaps.CaptureLeased&&(!value.Descriptor.IsStrictCaptureV1||value.Descriptor.SessionId!=sessionId||value.Descriptor.TargetDeviceId!=host.DeviceId))throw new InvalidOperationException("Secure descriptor does not match the prepared capture-v1 session.");
+            if(preparedCaps!=null&&preparedCaps.CaptureLeased&&(!value.Descriptor.IsStrictCaptureV1||value.Descriptor.ScreenCadenceV1!=preparedCaps.ScreenCadenceV1||value.Descriptor.SessionId!=sessionId||value.Descriptor.TargetDeviceId!=host.DeviceId))throw new InvalidOperationException("Secure descriptor does not match the prepared capture-v1 session.");
             wire.Secure=value;diagCorrelation=value.DiagCorrelation;}
         // Local diagnostic correlation (random, shared with the attached secure adapter); never derived from session/device ids.
         private long diagCorrelation; internal long DiagCorrelation { get { return diagCorrelation; } }
@@ -489,13 +571,31 @@ namespace PeerDesk.Windows
         internal double CaptureEndProofAgeMs {get;private set;}
         internal int LastInputLeaseResponseMs {get;private set;}
         private double LatestFrameProofAge(){lock(frameAuthorizationGate){return recentFrameAuthorization==null?-1:recentFrameAuthorization.RequestStart.Elapsed.TotalMilliseconds;}}
-        private int FrameCadence { get { return Math.Max(minFrameIntervalMs,qualityPolicy.Snapshot().IntervalMs); } }
+        private volatile int frameLimit,requestedHeight;
+        internal int RequestedHeight {get{return requestedHeight;} set{
+            if(value!=0&&value!=720&&value!=1080)throw new ArgumentOutOfRangeException("value");
+            requestedHeight=value;
+        }}
+        internal int FrameLimit {get{return frameLimit;} set{
+            if(value!=0&&value!=10&&value!=15&&value!=30)throw new ArgumentOutOfRangeException("value");
+            frameLimit=value;
+        }}
+        internal static int SecureInterval(bool direct,int limit) {
+            // 60 media ops/s: reserve 20 for input, relay consumes two ops per frame.
+            return Math.Max(direct?34:67,limit==10?100:limit==15?67:34);
+        }
+        private int FrameCadence { get {
+            if(minFrameIntervalMs==34&&wire.Secure!=null&&wire.Secure.Descriptor.ScreenCadenceV1)
+                return SecureInterval(wire.Secure.HasDirectScreen,frameLimit);
+            return Math.Max(minFrameIntervalMs,qualityPolicy.Snapshot().IntervalMs);
+        } }
         private void ObserveFrame(double encodeMs,System.Diagnostics.Stopwatch upload,FramePacket frame) {
             qualityPolicy.Observe(Math.Min(60000,encodeMs),Math.Min(60000,upload.Elapsed.TotalMilliseconds),frame.Jpeg.Length,0);
         }
         // Target opt-in for stateful input (statefulInputVersion 1). Old servers ignore it and the session stays legacy taps.
         internal bool RequestStatefulInput { get; set; }
         private bool allowRemoteInput=true;
+        internal bool InputSharingActive {get{return allowRemoteInput&&(wire.Secure==null||(wire.Secure.Descriptor.PermissionBits&2)!=0);}}
         internal bool AllowRemoteInput {get{return allowRemoteInput;}set{if(running)throw new InvalidOperationException("Change input permission only before sharing starts.");allowRemoteInput=value;}}
         internal void FailSecurePreparation(Exception error){LastError=error.Message;}
         private InputSafety guard; private volatile bool stateful; private bool optimizedMedia,captureLeased;
@@ -566,7 +666,7 @@ namespace PeerDesk.Windows
                 DiagnosticLog.Event(DiagEvent.SharingStart,diagCorrelation,DiagValue.Of(DiagKey.Generation,generation),DiagValue.Of(DiagKey.Negotiated,caps.Negotiated),
                     DiagValue.Of(DiagKey.Stateful,stateful),DiagValue.Of(DiagKey.Optimized,optimizedMedia),DiagValue.Of(DiagKey.CaptureLeased,captureLeased),DiagValue.Of(DiagKey.Secure,securePrepared));
                 if(caps.Negotiated) {
-                    minFrameIntervalMs=Math.Max(optimizedMedia?MediaWire.OptimizedFrameIntervalMs:MediaWire.MinFrameIntervalFloorMs,caps.MinFrameIntervalMs);
+                    minFrameIntervalMs=securePrepared&&caps.ScreenCadenceV1?caps.MinFrameIntervalMs:Math.Max(optimizedMedia?MediaWire.OptimizedFrameIntervalMs:MediaWire.MinFrameIntervalFloorMs,caps.MinFrameIntervalMs);
                     // Created here (not inside the runner) so Dispose racing the runner never links to a disposed source.
                     var workers=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
                     runner=Task.Run(()=>RunWorkers(workers));
@@ -705,7 +805,7 @@ namespace PeerDesk.Windows
                 DiagWorkerOutcome diagOutcome; bool diagClassFirst;
                 lock(workerErrorGate) {
                     var opaque=ex as OpaquePacketHttpException; var media=ex as MediaHttpException;
-                    if(opaque!=null&&(opaque.StatusCode==404||opaque.StatusCode==409)) {
+                    if(ex is RelayResetDuringSend || (opaque!=null&&(opaque.StatusCode==404||opaque.StatusCode==409))) {
                         diagOutcome=DiagWorkerOutcome.Candidate; diagClassFirst=firstCandidateError==null;
                         if(firstCandidateError==null)firstCandidateError=ex;
                     } else if(media!=null&&media.StatusCode==409&&IsNormalEnd(media.EndReason)) {
@@ -812,7 +912,10 @@ namespace PeerDesk.Windows
         // Pure pre-seal expiry: drop this frame; the third consecutive drop is fatal. Only a successful send resets.
         internal void ObserveCaptureProofExpiry()
         {
+            int before=qualityPolicy.Snapshot().Level;
             qualityPolicy.ObserveExpiredFrame();
+            DiagnosticLog.Metric(DiagEvent.ScreenDecision,diagCorrelation,DiagValue.Of(DiagKey.Reason,ScreenDecision.Expired),
+                DiagValue.Of(DiagKey.FromLevel,before),DiagValue.Of(DiagKey.ToLevel,qualityPolicy.Snapshot().Level));
             if(++captureProofExpiryDrops>=MaxCaptureProofExpiryDrops)throw new TimeoutException("capture proof expired before seal "+captureProofExpiryDrops+" consecutive times; sharing stopped");
         }
         // Diagnostic wrapper for the distinct pure-expiry sites; rate-limited (first per 5s, then every consecutive repeat).
@@ -847,27 +950,78 @@ namespace PeerDesk.Windows
         private async Task CaptureLeaseFrameWorker(CancellationToken ct)
         {
             System.Diagnostics.Stopwatch sinceLastAttempt=null; captureProofExpiryDrops=0; var fd=new FrameDiag();
+            var leases=new CaptureRelayWindow(token=>{
+                token.ThrowIfCancellationRequested();
+                if(!scope.IsCurrent())throw new InvalidOperationException("capture scope ended");
+                return wire.GetCaptureLeaseAsync(sessionId,LiveCaptureBinding(),token);
+            },ct);
+            Stopwatch lastCapture=null;
+            bool allowOverlap=true;
+            var still=new StillFrameEncoder();
+            var motion=new VideoCodec(true);
+            long videoSequence=0;int videoWidth=0,videoHeight=0;
+            var samples=new ScreenSamples();
+            var sinceSent=new Stopwatch();
+            bool delivered=false;
+            bool allowStill=wire.Secure.Descriptor.ScreenCadenceV1;
+            bool staticDetail=false;
+            try {
             while(!ct.IsCancellationRequested){
                 fd.Reset();
                 try {
-                if(sinceLastAttempt!=null){long remaining=FrameCadence-sinceLastAttempt.ElapsedMilliseconds;if(remaining>0)await Task.Delay((int)remaining,ct).ConfigureAwait(false);}
-                sinceLastAttempt=System.Diagnostics.Stopwatch.StartNew();
-                ct.ThrowIfCancellationRequested();
-                if(!scope.IsCurrent())throw new InvalidOperationException("capture scope ended");
                 fd.Phase=DiagFramePhase.LeaseRequest;
-                CaptureProofBinding before=LiveCaptureBinding();
-                CaptureProof proof=await wire.GetCaptureLeaseAsync(sessionId,before,ct).ConfigureAwait(false);
-                fd.LeaseMs=sinceLastAttempt.ElapsedMilliseconds; fd.Phase=DiagFramePhase.ProofBeforeCapture;
+                var lease=await leases.TakeAsync(sinceLastAttempt,FrameCadence).ConfigureAwait(false);
+                sinceLastAttempt=lease.Attempt;
+                var proof=lease.Proof;
+                fd.LeaseMs=lease.ResponseMs;
+                // A late ACK can compress two capture starts. Wait without refreshing the proof.
+                while(lastCapture!=null&&lastCapture.ElapsedMilliseconds<FrameCadence)
+                    await Task.Delay((int)Math.Max(1L,FrameCadence-lastCapture.ElapsedMilliseconds),ct).ConfigureAwait(false);
+                fd.Phase=DiagFramePhase.ProofBeforeCapture;
                 try{CheckCaptureProof(proof,ct);}catch(CaptureProofExpiredException){CaptureStartProofAgeMs=-1;CaptureEndProofAgeMs=-1;ObserveCaptureProofExpiry(DiagExpiryStage.AfterLease,proof,fd);continue;}
                 CaptureStartProofAgeMs=ProofAgeMs(proof); fd.StartProofAgeMs=(long)CaptureStartProofAgeMs; fd.Phase=DiagFramePhase.Capture;
                 var selectedQuality=qualityPolicy.Snapshot();
+                var previousLevel=selectedQuality.Level;
+                var mode=qualityPolicy.Mode;
+                bool startingDetail=!staticDetail&&still.Stable&&qualityPolicy.Mode==QualityMode.Auto;
+                staticDetail=qualityPolicy.Mode==QualityMode.Auto&&(staticDetail||startingDetail)&&captureProofExpiryDrops==0;
+                if(staticDetail)selectedQuality=new QualitySnapshot(85,1920,1080,100,0);
+                int resolution=requestedHeight;
+                if(resolution!=0)selectedQuality=new QualitySnapshot(selectedQuality.JpegQuality,resolution==720?1280:1920,
+                    resolution,selectedQuality.IntervalMs,selectedQuality.Level);
+                lastCapture=Stopwatch.StartNew();
                 var encodeWatch=System.Diagnostics.Stopwatch.StartNew();
-                using(var bitmap=scope.Capture(selectedQuality.MaxWidth,selectedQuality.MaxHeight)){
+                Size sourceSize;
+                using(var bitmap=scope.CaptureMeasured(selectedQuality.MaxWidth,selectedQuality.MaxHeight,out sourceSize)){
                     double rawCaptureMs=encodeWatch.Elapsed.TotalMilliseconds;LastRawCaptureMs=rawCaptureMs; fd.CaptureMs=(long)rawCaptureMs; fd.Phase=DiagFramePhase.ProofAfterCapture;
                     // Metrics only: this frame never reached the end-of-encode measurement, so its end proof age is invalid (-1).
                     try{CheckCaptureProof(proof,ct);}catch(CaptureProofExpiredException){CaptureEndProofAgeMs=-1;ObserveCaptureProofExpiry(DiagExpiryStage.AfterCapture,proof,fd);continue;}
                     fd.Phase=DiagFramePhase.Encode;
-                    var frame=EncodeBounded(bitmap,generation,++sequence,selectedQuality.JpegQuality,wire.FrameByteBudget);
+                    bool same=still.Observe(bitmap);
+                    if(!same&&!startingDetail)staticDetail=false;
+                    if(same&&delivered&&sinceSent.ElapsedMilliseconds<200){
+                        samples.Suppressed++;
+                        CaptureEndProofAgeMs=ProofAgeMs(proof);
+                        continue;
+                    }
+                    long frameSequence=++sequence;
+                    delivered=false;
+                    var frame=allowStill&&qualityPolicy.Mode!=QualityMode.Fast
+                        ? still.Refine(generation,frameSequence,wire.FrameByteBudget):null;
+                    int targetQuality=still.Stable&&mode!=QualityMode.Fast?85:selectedQuality.JpegQuality;
+                    // Reference only a frame actually delivered in this epoch. A proof
+                    // expiry, still refinement or resize forces a fresh independently decodable IDR.
+                    if(frame==null&&!same&&wire.Secure.VideoSending&&bitmap.Width%16==0&&bitmap.Height%2==0){
+                        bool start=videoSequence==0||frameSequence!=videoSequence+1||bitmap.Width!=videoWidth||bitmap.Height!=videoHeight;
+                        if(start)motion.Reset();
+                        var bytes=motion.Encode(bitmap,wire.FrameByteBudget);
+                        if(bytes!=null)frame=new FramePacket{Generation=generation,Sequence=frameSequence,Width=bitmap.Width,
+                            Height=bitmap.Height,Jpeg=bytes,Video=true,VideoStart=start,EncodeAttempts=1};
+                        else{motion.Reset();wire.Secure.StopVideo();}
+                    }
+                    if(frame==null)frame=EncodeAuto(bitmap,generation,frameSequence,targetQuality,wire.FrameByteBudget);
+                    bool reduced=frame.Width!=bitmap.Width||frame.Height!=bitmap.Height;
+                    if(reduced)qualityPolicy.ObserveOversize();
                     double encodeMs=encodeWatch.Elapsed.TotalMilliseconds;LastCaptureEncodeMs=encodeMs;LastEncodeOnlyMs=encodeMs-rawCaptureMs;CaptureEndProofAgeMs=ProofAgeMs(proof);
                     fd.EncodeMs=(long)(encodeMs-rawCaptureMs); fd.EndProofAgeMs=(long)CaptureEndProofAgeMs; fd.Phase=DiagFramePhase.ProofAfterEncode;
                     if(frame.Generation!=proof.Binding.Generation)throw new InvalidOperationException("frame generation changed");
@@ -875,20 +1029,44 @@ namespace PeerDesk.Windows
                     var uploadWatch=System.Diagnostics.Stopwatch.StartNew(); fd.Phase=DiagFramePhase.Upload;
                     // B2 contract: the adapter invokes the guard pre-seal and before the actual write. Only a pre-seal pure expiry
                     // surfaces as CaptureProofExpiredException; any post-seal failure is surfaced as a different (terminal) error.
-                    try{await wire.PutFrameAsync(sessionId,frame,ct,()=>CheckCaptureProof(proof,ct)).ConfigureAwait(false);}
+                    var overlap=allowOverlap&&!wire.Secure.HasDirectScreen;
+                    try{
+                        var send=wire.PutFrameAsync(sessionId,frame,ct,()=>CheckCaptureProof(proof,ct));
+                        await leases.UploadAsync(send,sinceLastAttempt,FrameCadence,overlap).ConfigureAwait(false);
+                    }
                     catch(CaptureProofExpiredException){ObserveCaptureProofExpiry(DiagExpiryStage.PreSealSend,proof,fd);continue;}
-                    ObserveFrame(encodeMs,uploadWatch,frame);
+                    if(frame.Video){videoSequence=frame.Sequence;videoWidth=frame.Width;videoHeight=frame.Height;}
+                    else if(videoSequence!=0){motion.Reset();videoSequence=0;}
+                    delivered=true;sinceSent.Restart();
+                    // Back off speculation after slow sends: the next proof would age in the slot.
+                    allowOverlap=uploadWatch.ElapsedMilliseconds<MediaWire.CaptureLeaseMs/2;
+                    var decision=reduced?ScreenDecision.Oversize:frame.Lossless||staticDetail?ScreenDecision.Still:
+                        qualityPolicy.ObserveScreenCycle(Math.Min(60000,LastEncodeOnlyMs),Math.Min(60000,uploadWatch.Elapsed.TotalMilliseconds),
+                            frame.Jpeg.Length,FrameCadence);
                     captureProofExpiryDrops=0;
                     fd.UploadMs=uploadWatch.ElapsedMilliseconds; fd.Phase=DiagFramePhase.Done;
-                    if(!diagMetricSample.IsRunning||diagMetricSample.ElapsedMilliseconds>=5000) {
-                        diagMetricSample.Restart(); var q=qualityPolicy.Snapshot(); var fields=new List<DiagValue>(fd.Fields(true));
+                    samples.Record(frame.Sequence,frame.Jpeg.Length,frame.Lossless,reduced,fd.LeaseMs,fd.CaptureMs,fd.EncodeMs,fd.UploadMs);
+                    if(samples.Due)samples.Flush(false,diagCorrelation,DiagValue.Of(DiagKey.Direct,wire.Secure.HasDirectScreen));
+                    int nextLevel=qualityPolicy.Snapshot().Level;
+                    if(!diagMetricSample.IsRunning||diagMetricSample.ElapsedMilliseconds>=2000||previousLevel!=nextLevel) {
+                        diagMetricSample.Restart();var fields=new List<DiagValue>(fd.Fields(true));
+                        fields.Add(DiagValue.Of(DiagKey.Mode,mode));fields.Add(DiagValue.Of(DiagKey.Reason,decision));
+                        fields.Add(DiagValue.Of(DiagKey.SourceWidth,sourceSize.Width));fields.Add(DiagValue.Of(DiagKey.SourceHeight,sourceSize.Height));
+                        fields.Add(DiagValue.Of(DiagKey.CaptureWidth,bitmap.Width));fields.Add(DiagValue.Of(DiagKey.CaptureHeight,bitmap.Height));
+                        fields.Add(DiagValue.Of(DiagKey.Direct,wire.Secure.HasDirectScreen));fields.Add(DiagValue.Of(DiagKey.CadenceV1,allowStill));
+                        fields.Add(DiagValue.Of(DiagKey.Stable,still.Stable));fields.Add(DiagValue.Of(DiagKey.Lossless,frame.Lossless));fields.Add(DiagValue.Of(DiagKey.H264,frame.Video));
+                        fields.Add(DiagValue.Of(DiagKey.FrameLimit,frameLimit));fields.Add(DiagValue.Of(DiagKey.RequestedHeight,resolution));
+                        fields.Add(DiagValue.Of(DiagKey.TargetQuality,targetQuality));fields.Add(DiagValue.Of(DiagKey.Retries,Math.Max(0,frame.EncodeAttempts-1)));
+                        fields.Add(DiagValue.Of(DiagKey.FromLevel,previousLevel));fields.Add(DiagValue.Of(DiagKey.ToLevel,nextLevel));
+                        fields.Add(DiagValue.Of(DiagKey.SequenceNumber,frame.Sequence));fields.Add(DiagValue.Of(DiagKey.Fallback,reduced));
                         fields.Add(DiagValue.Of(DiagKey.Bytes,(long)frame.Jpeg.Length));fields.Add(DiagValue.Of(DiagKey.Width,(long)frame.Width));fields.Add(DiagValue.Of(DiagKey.Height,(long)frame.Height));
-                        fields.Add(DiagValue.Of(DiagKey.Quality,(long)q.JpegQuality));fields.Add(DiagValue.Of(DiagKey.IntervalMs,(long)FrameCadence));fields.Add(DiagValue.Of(DiagKey.Expiries,(long)diagExpiriesSinceSample));
+                        fields.Add(DiagValue.Of(DiagKey.Quality,(long)frame.ActualQuality));fields.Add(DiagValue.Of(DiagKey.IntervalMs,(long)FrameCadence));fields.Add(DiagValue.Of(DiagKey.Expiries,(long)diagExpiriesSinceSample));
                         diagExpiriesSinceSample=0; DiagnosticLog.Metric(DiagEvent.CaptureMetrics,diagCorrelation,fields.ToArray());
                     }
                 }
                 } catch(Exception ex) { DiagCaptureFailure(ex,fd,ct); throw; }
             }
+            } finally { motion.Dispose();still.Dispose();await leases.CloseAsync().ConfigureAwait(false);samples.Flush(false,diagCorrelation); }
         }
         private static double ProofAgeMs(CaptureProof proof){return (System.Diagnostics.Stopwatch.GetTimestamp()-proof.RequestedAt)*1000.0/System.Diagnostics.Stopwatch.Frequency;}
 
@@ -1163,7 +1341,7 @@ namespace PeerDesk.Windows
                 }
                 if(c.Kind=="releaseAll") { g.ReleaseAllOnThread(); return true; }
                 Rectangle b=scope.GetInputBounds();
-                int px=b.Left+(int)((long)c.X*Math.Max(0,b.Width-1)/65535), py=b.Top+(int)((long)c.Y*Math.Max(0,b.Height-1)/65535);
+                int px=b.Left+(int)(((long)c.X*Math.Max(0,b.Width-1)+32767)/65535), py=b.Top+(int)(((long)c.Y*Math.Max(0,b.Height-1)+32767)/65535);
                 bool fresh=auth.ElapsedMilliseconds<lease&&(authority==null||authority.IsFresh)&&!ct.IsCancellationRequested&&scope.IsCurrent()&&(scope.IsDesktop||scope.ForegroundMatches());
                 if(c.Kind=="keyUp")return g.KeyUp(c.KeyCode);
                 if(c.Kind=="mouseUp")return g.ButtonUp(c.Button,px,py,fresh&&scope.OwnsPoint(px,py)&&scope.OwnsMouseTarget(px,py));
@@ -1198,22 +1376,41 @@ namespace PeerDesk.Windows
         private static FramePacket EncodeForQuality(Bitmap source,long gen,long seq,int initialQuality) { return EncodeBounded(source,gen,seq,initialQuality,524288); }
         private static FramePacket EncodeBounded(Bitmap source,long gen,long seq,int initialQuality,int frameByteBudget)
         {
-            if(initialQuality<30||initialQuality>85)throw new ArgumentOutOfRangeException("initialQuality");
-            ImageCodecInfo codec=JpegEncoder.Value;
-            for(int quality=initialQuality;quality>=30;quality=quality>30?Math.Max(30,quality-20):0) {
-                using(var ms=new MemoryStream()) {
-                    using(var ep=new EncoderParameters(1)) { ep.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quality); source.Save(ms,codec,ep); }
-                    if(ms.Length<=frameByteBudget) { var data=ms.ToArray(); MediaWire.ValidateJpegStructure(data,source.Width,source.Height); return new FramePacket{Jpeg=data,Width=source.Width,Height=source.Height,Generation=gen,Sequence=seq}; }
-                }
+            var frame=TryJpeg(source,gen,seq,initialQuality,frameByteBudget);
+            if(frame==null)throw new InvalidOperationException("frame exceeds 512KB");
+            return frame;
+        }
+        // Auto only. One bounded resize of the SAME captured bitmap, with its original
+        // identity and proof. The worker rechecks the proof before any transmission.
+        internal static FramePacket EncodeAuto(Bitmap source,long gen,long seq,int initialQuality,int budget)
+        {
+            var frame=TryJpeg(source,gen,seq,initialQuality,budget);
+            if(frame!=null)return frame;
+            using(var reduced=new Bitmap(source,Math.Max(1,source.Width/2),Math.Max(1,source.Height/2)))
+                {
+                var fallback=EncodeBounded(reduced,gen,seq,30,budget);
+                fallback.EncodeAttempts+=1+(initialQuality-30+19)/20;
+                return fallback;
             }
-            throw new InvalidOperationException("frame exceeds 512KB");
+        }
+        private static FramePacket TryJpeg(Bitmap source,long gen,long seq,int initialQuality,int frameByteBudget)
+        {
+            if(initialQuality<30||initialQuality>85)throw new ArgumentOutOfRangeException("initialQuality");
+            int attempts=0;ImageCodecInfo codec=JpegEncoder.Value;
+            using(var ms=new MemoryStream())
+            for(int quality=initialQuality;quality>=30;quality=quality>30?Math.Max(30,quality-20):0) {
+                attempts++;ms.SetLength(0);
+                using(var ep=new EncoderParameters(1)) { ep.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quality); source.Save(ms,codec,ep); }
+                if(ms.Length<=frameByteBudget) { var data=ms.ToArray(); MediaWire.ValidateJpegStructure(data,source.Width,source.Height); return new FramePacket{Jpeg=data,Width=source.Width,Height=source.Height,Generation=gen,Sequence=seq,ActualQuality=quality,EncodeAttempts=attempts}; }
+            }
+            return null;
         }
         // Returns true only when every guard passed within the fresh lease and the input was handed to NativeInput.Apply
         // (this does not claim that SendInput itself succeeded, e.g. under UIPI).
         private static bool ApplyInput(CaptureScope scope,InputCommand c,System.Diagnostics.Stopwatch auth,int lease,CancellationToken ct)
         {
             MediaWire.ValidateInput(c); Rectangle b=scope.GetInputBounds();
-            int px=b.Left+(int)((long)c.X*Math.Max(0,b.Width-1)/65535), py=b.Top+(int)((long)c.Y*Math.Max(0,b.Height-1)/65535);
+            int px=b.Left+(int)(((long)c.X*Math.Max(0,b.Width-1)+32767)/65535), py=b.Top+(int)(((long)c.Y*Math.Max(0,b.Height-1)+32767)/65535);
             if(!scope.OwnsPoint(px,py))return false;
             if(auth.ElapsedMilliseconds>=lease||ct.IsCancellationRequested||!scope.IsCurrent()||(!scope.IsDesktop&&!scope.ForegroundMatches()))return false;
             if((c.Kind=="move"||c.Kind=="click")&&!scope.OwnsMouseTarget(px,py))return false;
@@ -1224,7 +1421,7 @@ namespace PeerDesk.Windows
         private static bool ApplyInputCore(CaptureScope scope,InputCommand c,System.Diagnostics.Stopwatch auth,int lease,CancellationToken ct,long diagCorrelation)
         {
             MediaWire.ValidateInput(c); Rectangle b=scope.GetInputBounds();
-            int px=b.Left+(int)((long)c.X*Math.Max(0,b.Width-1)/65535), py=b.Top+(int)((long)c.Y*Math.Max(0,b.Height-1)/65535);
+            int px=b.Left+(int)(((long)c.X*Math.Max(0,b.Width-1)+32767)/65535), py=b.Top+(int)(((long)c.Y*Math.Max(0,b.Height-1)+32767)/65535);
             if(!scope.OwnsPoint(px,py))return false;
             if(auth.ElapsedMilliseconds>=lease||ct.IsCancellationRequested||!scope.IsCurrent()||(!scope.IsDesktop&&!scope.ForegroundMatches()))return false;
             if((c.Kind=="move"||c.Kind=="click")&&!scope.OwnsMouseTarget(px,py))return false;
@@ -1292,7 +1489,7 @@ namespace PeerDesk.Windows
         private static INPUT Key(ushort key,uint flags) { bool unicode=(flags&UNICODE)!=0; return new INPUT{type=INPUT_KEYBOARD,U=new UNION{ki=new KEYBDINPUT{vk=unicode?(ushort)0:key,scan=unicode?key:(ushort)0,flags=flags}}}; }
         private static INPUT Mouse(int x,int y,uint flags)
         {
-            Rectangle v=SystemInformation.VirtualScreen; int dx=(int)((long)(x-v.Left)*65535/Math.Max(1,v.Width-1)),dy=(int)((long)(y-v.Top)*65535/Math.Max(1,v.Height-1));
+            Rectangle v=SystemInformation.VirtualScreen; int dx=InputSafety.PixelCenter(x-v.Left,v.Width),dy=InputSafety.PixelCenter(y-v.Top,v.Height);
             return new INPUT{type=INPUT_MOUSE,U=new UNION{mi=new MOUSEINPUT{dx=dx,dy=dy,dwFlags=flags}}};
         }
         private static uint Send(INPUT[] inputs)

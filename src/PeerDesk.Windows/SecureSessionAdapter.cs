@@ -9,7 +9,17 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 namespace PeerDesk.Windows {
     // Per-session opaque media endpoint. All application validation and permission checks occur after E2EE verification.
+    // A lost stream is a reason to query the server, never proof of a normal exit.
+    internal sealed class RelayResetDuringSend : IOException {
+        internal RelayResetDuringSend(Exception cause):base("Relay stream reset while sending a frame.",cause){}
+    }
     internal sealed partial class SecureSessionAdapter:IDisposable {
+        private volatile bool receiverReset;
+        internal static bool IsReceiverReset(Exception ex,DiagAdapterOrigin origin){
+            var socket=ex is IOException?ex.InnerException as System.Net.Sockets.SocketException:null;
+            return origin==DiagAdapterOrigin.Receiver && socket!=null &&
+                socket.SocketErrorCode==System.Net.Sockets.SocketError.ConnectionReset;
+        }
         readonly ControlPlaneClient control;readonly SessionTransportClient transport;readonly SessionTransportDescriptor descriptor;
         readonly SecurePeerChannel crypto;readonly CancellationTokenSource lifetime;readonly SemaphoreSlim sending=new SemaphoreSlim(1,1);
         readonly object sync=new object();readonly Queue<PendingInput> inputs=new Queue<PendingInput>();long lastBoundAuthorityId;bool inputQueueClosed;
@@ -110,9 +120,13 @@ namespace PeerDesk.Windows {
         // sealed epoch, and post-Seal expiry is rethrown as a different fatal exception so it can never be counted as a drop.
         internal async Task SendFrameAsync(FramePacket frame,CancellationToken ct,Action authorizationGuard=null){
             if(descriptor.IsStrictCaptureV1&&authorizationGuard==null)throw new InvalidOperationException("Capture v1 frames require the capture proof guard.");
+            if(frame.Video&&(frame.Lossless||(Volatile.Read(ref peerAckedCaps)&CapVideo)==0))throw new InvalidDataException("Video not negotiated.");
+            if(frame.Lossless&&!descriptor.ScreenCadenceV1)throw new InvalidDataException("Still frames not negotiated.");
             if(frame.Generation!=descriptor.SharingGeneration||frame.Jpeg==null||frame.Jpeg.Length>524000)throw new InvalidDataException("Secure frame bounds.");
-            byte[] packet;using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                w.Write(frame.Generation);w.Write(frame.Sequence);w.Write(frame.Width);w.Write(frame.Height);w.Write(frame.Jpeg.Length);w.Write(frame.Jpeg);packet=s.ToArray();}
+            // Two Int64s and three Int32s; write directly into the exact wire buffer.
+            byte[] packet=new byte[28+frame.Jpeg.Length];
+            using(var s=new MemoryStream(packet,true))using(var w=new BinaryWriter(s)){
+                w.Write(frame.Generation);w.Write(frame.Sequence);w.Write(frame.Width);w.Write(frame.Height);w.Write(frame.Video?-(frame.VideoStart?2000000:1000000)-frame.Jpeg.Length:frame.Lossless?-frame.Jpeg.Length:frame.Jpeg.Length);w.Write(frame.Jpeg);}
             Demand(1,true);var stage=new FrameSendStage();
             using(var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token)){
                 try{
@@ -129,25 +143,56 @@ namespace PeerDesk.Windows {
                     }finally{sending.Release();}
                 }
                 catch(CaptureProofExpiredException)when(!stage.Sealed){throw;}
+                catch(OperationCanceledException ex)when(receiverReset&&lifetime.IsCancellationRequested&&!ct.IsCancellationRequested&&descriptor.IsStrictCaptureV1){
+                    throw new RelayResetDuringSend(ex);
+                }
                 catch(Exception ex){Fail(ex,DiagAdapterOrigin.SendFrame,stage.Sealed?1:0);
                     if(ex is CaptureProofExpiredException)throw new InvalidOperationException("Capture proof expired after Seal; the secure epoch is terminal.",ex);
                     throw;}
             }
         }
+        // Notification only: no frame ownership or queued payloads cross the UI boundary.
+        internal event Action FrameAvailable;
+        readonly Queue<FramePacket> videoHistory=new Queue<FramePacket>();
         void ReceiveFrame(byte[] packet){
             using(var s=new MemoryStream(packet,false))using(var r=new BinaryReader(s)){
                 if(packet.Length<28)throw new InvalidDataException("Truncated secure frame.");
                 long gen=r.ReadInt64(),seq=r.ReadInt64();int width=r.ReadInt32(),height=r.ReadInt32(),n=r.ReadInt32();
+                bool lossless=descriptor.ScreenCadenceV1&&n<0&&n>=-524000;
+                if(lossless)n=-n;
+                bool videoStart=n< -2000000&&n>= -2524000;
+                bool video=videoStart||(n< -1000000&&n>= -1524000);
+                if(video){
+                    if(!initiator||(Volatile.Read(ref localAckedCaps)&CapVideo)==0||width<64||height<64||width%16!=0||height%2!=0)
+                        throw new InvalidDataException("Unexpected video frame.");
+                    n=-n-(videoStart?2000000:1000000);
+                }
                 if(gen!=descriptor.SharingGeneration||seq<=0||width<1||width>1920||height<1||height>1080||(long)width*height>2073600||n<1||n>524000||s.Length-s.Position!=n)throw new InvalidDataException("Secure frame metadata invalid.");
-                byte[] jpeg=r.ReadBytes(n);MediaWire.ValidateJpegStructure(jpeg,width,height);
-                lock(sync){if(seq<=lastFrameSequence)return;latest=new FramePacket{Generation=gen,Sequence=seq,Width=width,Height=height,Jpeg=jpeg,StatefulInputVersion=1,MediaOptimizationVersion=1};lastFrameSequence=seq;}
+                byte[] jpeg=r.ReadBytes(n);if(!lossless&&!video)MediaWire.ValidateJpegStructure(jpeg,width,height);
+                lock(sync){if(seq<=lastFrameSequence)return;latest=new FramePacket{Generation=gen,Sequence=seq,Width=width,Height=height,Jpeg=jpeg,Lossless=lossless,Video=video,VideoStart=videoStart,StatefulInputVersion=1,MediaOptimizationVersion=1};lastFrameSequence=seq;
+                    if(videoHistory!=null){
+                        if(!video||videoStart)videoHistory.Clear();
+                        if(video){videoHistory.Enqueue(latest);while(videoHistory.Count>4)videoHistory.Dequeue();}
+                    }
+                }
                 firstFrame.TrySetResult(true);
+                FrameAvailable?.Invoke();
             }
         }
-        internal async Task<FramePacket> GetFrameAsync(CancellationToken ct,long previousGeneration,long previousSequence){
-            await Await(firstFrame.Task,10000,ct).ConfigureAwait(false);Demand(1,false);
+        internal Task<FramePacket> GetFrameAsync(CancellationToken ct,long previousGeneration,long previousSequence){
+            return ReadLatestAsync(ct,previousGeneration,previousSequence,false);
+        }
+        internal async Task<FramePacket> ReadLatestAsync(CancellationToken ct,long previousGeneration,long previousSequence,bool displayOnly){
+            ct.ThrowIfCancellationRequested();
+            if(firstFrame.Task.Status!=TaskStatus.RanToCompletion)await Await(firstFrame.Task,10000,ct).ConfigureAwait(false);
+            Demand(1,false);
             lock(sync){if(failure!=null)throw new IOException("Secure stream failed.",failure);var f=latest;
-                return new FramePacket{Generation=f.Generation,Sequence=f.Sequence,Width=f.Width,Height=f.Height,Jpeg=(byte[])f.Jpeg.Clone(),IsDuplicate=f.Generation==previousGeneration&&f.Sequence==previousSequence,StatefulInputVersion=1,MediaOptimizationVersion=1};}
+                if(displayOnly&&f.Generation==previousGeneration&&f.Sequence==previousSequence)
+                    return new FramePacket{Generation=f.Generation,Sequence=f.Sequence,Width=f.Width,Height=f.Height,IsDuplicate=true,StatefulInputVersion=1,MediaOptimizationVersion=1};
+                if(displayOnly&&f.Video){
+                    foreach(var packet in videoHistory)if(packet.Sequence>previousSequence){f=packet;break;}
+                }
+                return new FramePacket{Generation=f.Generation,Sequence=f.Sequence,Width=f.Width,Height=f.Height,Video=f.Video,VideoStart=f.VideoStart,MoreVideo=f.Video&&f.Sequence<latest.Sequence,Jpeg=(byte[])f.Jpeg.Clone(),Lossless=f.Lossless,IsDuplicate=f.Generation==previousGeneration&&f.Sequence==previousSequence,StatefulInputVersion=1,MediaOptimizationVersion=1};}
         }
         sealed class PendingInput { internal readonly InputCommand Command; internal readonly long ReceivedAt; internal PendingInput(InputCommand c){Command=new InputCommand{Generation=c.Generation,Sequence=c.Sequence,Kind=c.Kind,X=c.X,Y=c.Y,Button=c.Button,KeyCode=c.KeyCode,Text=c.Text,WheelDelta=c.WheelDelta};ReceivedAt=Stopwatch.GetTimestamp();} }
         internal Task SendInputAsync(InputCommand value,CancellationToken ct){
@@ -200,7 +245,7 @@ namespace PeerDesk.Windows {
         // detail: packet/send channel, or for SendFrame 1=after Seal / 0=before Seal; -1 when not applicable.
         void Fail(Exception ex,DiagAdapterOrigin origin,int detail){
             bool first;
-            lock(sync){first=failure==null;if(failure==null)failure=ex;inputQueueClosed=true;inputs.Clear();latest=null;}
+            lock(sync){first=failure==null;if(failure==null){failure=ex;receiverReset=IsReceiverReset(ex,origin);}inputQueueClosed=true;inputs.Clear();latest=null;videoHistory?.Clear();}
             // Logged outside the lock and before any wrapper exception can hide the original reason.
             if(first)DiagnosticLog.Failure(DiagEvent.AdapterFail,diagCorrelation,ex,DiagValue.Of(DiagKey.Origin,origin),DiagValue.Of(DiagKey.Detail,(long)detail),
                 DiagValue.Of(DiagKey.Initiator,initiator),DiagValue.Of(DiagKey.Direct,directConnection!=null),DiagValue.Of(DiagKey.Ready,readySignal.Task.Status==TaskStatus.RanToCompletion));

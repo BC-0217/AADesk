@@ -7,7 +7,7 @@ namespace PeerDesk.Windows {
   readonly string directory;readonly byte[] entropy;
   internal CandidateUpdateReceipts(string dir) {directory=Path.GetFullPath(dir);using(var s=SHA256.Create())entropy=s.ComputeHash(Encoding.UTF8.GetBytes("RemoteBridge.CandidateUpdateReceipt.v1\n"+directory.ToUpperInvariant()+"\n"+CandidateReleaseAnchor.KeyId));}
   internal CandidateUpdateReceipt Load(bool rollback) {
-   string p=Path.Combine(directory,rollback?".remotebridge-rollback.dpapi":".remotebridge-installed.dpapi");
+   string p=Path.Combine(directory,rollback?".aadesk-rollback.dpapi":".aadesk-installed.dpapi");
    Safe(p);byte[] cipher;
    try {using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read)){cipher=new byte[24577];int n=0,k;while(n<cipher.Length&&(k=f.Read(cipher,n,cipher.Length-n))>0)n+=k;if(n>24576)throw new InvalidDataException();Array.Resize(ref cipher,n);}}
    catch(FileNotFoundException){return null;}
@@ -18,7 +18,7 @@ namespace PeerDesk.Windows {
   internal void Save(bool rollback,CandidateUpdateReceipt value) {
    byte[] raw;using(var m=new MemoryStream())using(var w=new BinaryWriter(m,new UTF8Encoding(false,true))){w.Write(1);w.Write(value.Backup??"");w.Write(value.Manifest.Length);w.Write(value.Manifest);w.Write(value.Signature.Length);w.Write(value.Signature);w.Flush();raw=m.ToArray();}
    byte[] cipher;try{cipher=ProtectedData.Protect(raw,entropy,DataProtectionScope.CurrentUser);}finally{Array.Clear(raw,0,raw.Length);}
-   string p=Path.Combine(directory,rollback?".remotebridge-rollback.dpapi":".remotebridge-installed.dpapi"),temp=p+"."+Guid.NewGuid().ToString("N")+".tmp";
+   string p=Path.Combine(directory,rollback?".aadesk-rollback.dpapi":".aadesk-installed.dpapi"),temp=p+"."+Guid.NewGuid().ToString("N")+".tmp";
    Safe(p);Safe(temp);
    using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(cipher,0,cipher.Length);f.Flush(true);}
    Safe(p);if(File.Exists(p))File.Replace(temp,p,null);else File.Move(temp,p);

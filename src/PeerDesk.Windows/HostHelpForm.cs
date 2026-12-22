@@ -22,7 +22,7 @@ namespace PeerDesk.Windows
             var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=2, Padding=new Padding(10) };
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.Controls.Add(helpText,0,0);
-            var close=new Button { Name="CloseHostHelp", Text=UiLocalization.Text("닫기"), AutoSize=true, Anchor=AnchorStyles.Right, Margin=new Padding(4,8,0,0) };
+            var close=new SoftButton { Name="CloseHostHelp", Text=UiLocalization.Text("닫기"), AutoSize=true, Anchor=AnchorStyles.Right, Margin=new Padding(4,8,0,0) };
             close.Click+=(s,e)=>Close();
             root.Controls.Add(close,0,1);
             Controls.Add(root);
@@ -47,7 +47,7 @@ namespace PeerDesk.Windows
             {
                 case HostConnection:
                     title=UiLocalization.Text("서버 만들기 — 연결 설정");
-                    body=UiLocalization.Text("이 화면은 서버 주인(직접 서버를 설치한 사람)이 사용합니다. 서버에 참가만 하는 사람은 이 화면이 필요 없고, 서버 주인에게 받은 서버 ID와 서버 PW만 [서버 참가]에 입력하면 됩니다.\n\n1) 이미 실행 중인 RemoteBridge 서버의 HTTPS 주소와 전체 인증서 지문(64자리)을 입력합니다. 직접 설치한 서버라면 본인 서버의 값을, 다른 사람의 서버라면 그 서버 주인에게 받은 값을 넣습니다. AWS 인스턴스 생성만으로 서버가 설치되지는 않습니다.\n\n2) [서버 연결 확인] 후, 서버 설치 때 본인이 정한 관리키(다른 서버라면 그 서버 주인에게 받은 키)로 인증합니다. 서버 관리는 PC 등록 없이 가능합니다.\n\n3) [서버 ID / PW]에서 공유할 서버 ID와 서버 PW를 정해 저장합니다. 같은 서버의 이름 조회 기능이 직접 게시를 허용한 경우에만 바로 저장됩니다. 그렇지 않으면 공통 서버 ID 조회 서비스 관리자의 승인 코드가 필요합니다. 앱 배포자나 서버 주인이라는 이유만으로 승인 권한이 생기지는 않으며, 자동 승인되지 않습니다.\n\n4) 저장이 확인된 서버 ID와 서버 PW를 상대에게 전달합니다. 본인도 원격 연결을 사용하려면 [서버 참가]에서 PC를 등록하세요.\n\n주소는 서버가 설치된 컴퓨터(예: Lightsail 인스턴스 상세)의 공인 IP 또는 도메인과 설치 포트(예: 8443)입니다. 지문은 [인증서 지문] 도움말의 openssl 명령으로 본인 서버에서 직접 확인하거나, 다른 서버라면 그 서버 주인에게 전화·대면 등 별도 경로로 받으세요. 공개 프로필 파일 자체는 신뢰 증명이 아닙니다.\n\n로컬 프로필 이름, JSON 원문, 이전 서버 초대 코드는 고급 설정입니다. 새 서버는 추가 초대 코드 없이 서버 PW를 사용합니다. 새 버전 서버는 PC 등록 정보를 파일에 보관하므로 서버나 앱을 다시 시작해도 같은 ID를 사용합니다. 처음 새 버전으로 바꾼 뒤에는 한 번 다시 참가해야 할 수 있습니다. 진행 중인 원격 연결은 서버 재시작 시 종료되며 임시 비밀번호는 새로 발급됩니다.");
+                    body=UiLocalization.Text("이 화면은 서버 주인(직접 서버를 설치한 사람)이 사용합니다. 서버에 참가만 하는 사람은 이 화면이 필요 없고, 서버 주인에게 받은 서버 ID와 서버 PW만 [서버 참가]에 입력하면 됩니다.\n\n1) 이미 실행 중인 AADesk 서버의 HTTPS 주소와 전체 인증서 지문(64자리)을 입력합니다. 직접 설치한 서버라면 본인 서버의 값을, 다른 사람의 서버라면 그 서버 주인에게 받은 값을 넣습니다. AWS 인스턴스 생성만으로 서버가 설치되지는 않습니다.\n\n2) [서버 연결 확인] 후, 서버 설치 때 본인이 정한 관리키(다른 서버라면 그 서버 주인에게 받은 키)로 인증합니다. 서버 관리는 PC 등록 없이 가능합니다.\n\n3) [서버 ID / PW]에서 공유할 서버 ID와 서버 PW를 정해 저장합니다. 같은 서버의 이름 조회 기능이 직접 게시를 허용한 경우에만 바로 저장됩니다. 그렇지 않으면 공통 서버 ID 조회 서비스 관리자의 승인 코드가 필요합니다. 앱 배포자나 서버 주인이라는 이유만으로 승인 권한이 생기지는 않으며, 자동 승인되지 않습니다.\n\n4) 저장이 확인된 서버 ID와 서버 PW를 상대에게 전달합니다. 본인도 원격 연결을 사용하려면 [서버 참가]에서 PC를 등록하세요.\n\n주소는 서버가 설치된 컴퓨터(예: Lightsail 인스턴스 상세)의 공인 IP 또는 도메인과 설치 포트(예: 8443)입니다. 지문은 [인증서 지문] 도움말의 openssl 명령으로 본인 서버에서 직접 확인하거나, 다른 서버라면 그 서버 주인에게 전화·대면 등 별도 경로로 받으세요. 공개 프로필 파일 자체는 신뢰 증명이 아닙니다.\n\n로컬 프로필 이름, JSON 원문, 이전 서버 초대 코드는 고급 설정입니다. 새 서버는 추가 초대 코드 없이 서버 PW를 사용합니다. 새 버전 서버는 PC 등록 정보를 파일에 보관하므로 서버나 앱을 다시 시작해도 같은 ID를 사용합니다. 처음 새 버전으로 바꾼 뒤에는 한 번 다시 참가해야 할 수 있습니다. 진행 중인 원격 연결은 서버 재시작 시 종료되며 임시 비밀번호는 새로 발급됩니다.");
                     break;
                 case OwnerKey:
                     title=UiLocalization.Text("서버 관리키");
@@ -55,7 +55,7 @@ namespace PeerDesk.Windows
                         UiLocalization.Text("■ 다른 값과의 구분\n- AWS 계정 비밀번호나 SSH 비밀번호가 아닙니다.\n- 참가자가 입력하는 참가 비밀번호와도 다릅니다.\n\n")+
                         UiLocalization.Text("■ 관리키 얻는 방법\n1) 서버에 참가만 하는 사람: 관리키가 필요 없습니다. 서버 주인에게 받은 서버 ID와 서버 PW만 [서버 참가]에 입력하세요.\n")+
                         UiLocalization.Text("2) 서버를 직접 설치한 서버 주인: 설치할 때 본인이 정해 따로 보관한 관리키를 사용합니다.\n")+
-                        UiLocalization.Text("3) 다른 사람이 서버를 설치한 경우: 설치한 사람에게 'RemoteBridge 서버 관리키'를 비공개 경로(전화·대면 등)로 요청하세요. AWS 계정 정보나 SSH 접속 정보를 달라고 할 필요는 없습니다.\n")+
+                        UiLocalization.Text("3) 다른 사람이 서버를 설치한 경우: 설치한 사람에게 'AADesk 서버 관리키'를 비공개 경로(전화·대면 등)로 요청하세요. AWS 계정 정보나 SSH 접속 정보를 달라고 할 필요는 없습니다.\n")+
                         UiLocalization.Text("4) 서버 주인이 SSH/관리자 권한이 있고 서버 설정 파일이 있는 경우: 서버의 PEERDESK_OWNER_CONFIG 환경 변수가 가리키는 설정 파일에서 ownerSecret 값을 본인만 확인합니다. 설정 파일 위치는 설치 방식마다 다르므로 설치 기록이나 서버를 시작하는 서비스의 환경 설정에서 PEERDESK_OWNER_CONFIG 값을 확인하세요. 이것은 공개 서버 설치 정보(JSON)와 다른 비공개 설정 파일이며, 앱에서 키 원문을 조회할 수는 없습니다. 이 파일이나 화면 캡처, 로그를 다른 사람에게 보내거나 공개 프로필에 넣지 마세요.\n")+
                         UiLocalization.Text("5) 관리키를 분실한 경우: 먼저 안전한 보관본, 설치한 사람, 서버의 비공개 설정 원본을 확인하세요. 서버 PW나 참가 비밀번호로는 복구할 수 없습니다. 기존 키를 확인할 수 없다면 서버 관리 권한이 있는 사람이 별도의 승인된 재설정 절차를 진행해야 합니다(설정 변경과 서비스 재시작이 필요할 수 있습니다). 이 앱에는 관리키를 자동 발급하거나 복구하는 화면이 없습니다.\n\n")+
                         UiLocalization.Text("■ 입력 방법\n서버 설치 시 설정된 관리키(32자 이상)를 그대로 입력하세요. 화면에서는 가려져 표시됩니다.\n\n")+
@@ -104,8 +104,8 @@ namespace PeerDesk.Windows
                     break;
                 case ServerAddress:
                     title=UiLocalization.Text("서버 주소");
-                    body=UiLocalization.Text("■ 의미\n실행 중인 RemoteBridge 서버의 HTTPS 주소입니다. 예: https://203.0.113.10:8443 또는 https://remote.example.com:8443\n\n")+
-                        UiLocalization.Text("■ 어디서 얻나요\n직접 설치한 서버라면 서버 컴퓨터(예: Lightsail 인스턴스 상세)의 공인 IP 또는 도메인에 설치 포트(예: 8443)를 붙입니다. 다른 사람의 서버라면 그 서버 주인에게 주소를 받으세요. 서버 주인(만드는 사람)만 입력하며, 참가만 하는 사람은 입력하지 않습니다. AWS 인스턴스를 만들기만 해서는 사용할 수 없으며, 그 인스턴스에서 RemoteBridge 서버가 실행 중이고 해당 포트가 열려 있어야 합니다.\n\n")+
+                    body=UiLocalization.Text("■ 의미\n실행 중인 AADesk 서버의 HTTPS 주소입니다. 예: https://203.0.113.10:8443 또는 https://remote.example.com:8443\n\n")+
+                        UiLocalization.Text("■ 어디서 얻나요\n직접 설치한 서버라면 서버 컴퓨터(예: Lightsail 인스턴스 상세)의 공인 IP 또는 도메인에 설치 포트(예: 8443)를 붙입니다. 다른 사람의 서버라면 그 서버 주인에게 주소를 받으세요. 서버 주인(만드는 사람)만 입력하며, 참가만 하는 사람은 입력하지 않습니다. AWS 인스턴스를 만들기만 해서는 사용할 수 없으며, 그 인스턴스에서 AADesk 서버가 실행 중이고 해당 포트가 열려 있어야 합니다.\n\n")+
                         UiLocalization.Text("■ 주의\nhttps:// 주소만 허용됩니다. 이 앱은 주소를 자동으로 찾아 주지 않습니다.");
                     break;
                 case CertificateFingerprint:

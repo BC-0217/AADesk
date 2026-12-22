@@ -99,6 +99,15 @@ static int Main(){try{
  s=Session(client,true);Fail(s,candidate);Settle(s);
  Check(s.LastError==candidate.Message&&s.EndReason==null,"end header on non-409 not trusted");Release(s);
 
+ var reset=new IOException("synthetic",new SocketException((int)SocketError.ConnectionReset));
+ Check(SecureSessionAdapter.IsReceiverReset(reset,DiagAdapterOrigin.Receiver)&&!SecureSessionAdapter.IsReceiverReset(reset,DiagAdapterOrigin.SendFrame),"only receiver reset qualifies");
+ Clear();respond=(m,p)=>Reply(409,"Conflict","session-ended","");
+ s=Session(client,true);Fail(s,new RelayResetDuringSend(new OperationCanceledException()));Settle(s);
+ Check(s.LastError==null&&s.EndReason=="session-ended"&&Hits("/capture-lease")==1,"confirmed receiver reset ends cleanly");Release(s);
+ Clear();respond=(m,p)=>Reply(409,"Conflict",null,"");
+ s=Session(client,true);Fail(s,new RelayResetDuringSend(new OperationCanceledException()));Settle(s);
+ Check(s.LastError!=null&&Hits("/capture-lease")==1,"unconfirmed reset remains an error");Release(s);
+
  // 6. Probe hang is bounded (~2s) and keeps the error.
  Clear();respond=(m,p)=>p.EndsWith("/capture-lease",StringComparison.Ordinal)?null:Reply(409,"Conflict",null,"");
  s=Session(client,true);Fail(s,candidate);var sw=Stopwatch.StartNew();Settle(s);

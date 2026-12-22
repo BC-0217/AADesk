@@ -7,7 +7,7 @@ internal static class Program {
  const string Sid="00112233445566778899aabbccddeeff",Epoch="0123456789abcdef0123456789abcdef",Initiator="device-source",Target="device-target";
  static readonly BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
  static readonly ConcurrentQueue<byte[]> relayed=new ConcurrentQueue<byte[]>();
- static volatile bool strictMode=true;static X509Certificate2 cert;static string url,pin;static int n;
+ static volatile bool strictMode=true,accelerated;static X509Certificate2 cert;static string url,pin;static int n;
  static void Check(bool b,string s){if(!b)throw new Exception("FAIL "+s);n++;Console.WriteLine("PASS "+s);}
  static int Main(){var sw=System.Diagnostics.Stopwatch.StartNew();try{var run=Run();if(!run.Wait(TimeSpan.FromSeconds(180)))throw new TimeoutException("budget 180s exceeded");Console.WriteLine("CAPTURE_SEND_GUARD_PASS count="+n+" ms="+sw.ElapsedMilliseconds);return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}}
 
@@ -18,7 +18,8 @@ internal static class Program {
   internal SecurePeerChannel DirectPeer;internal NetworkStream DirectPeerStream;internal TcpClient DirectLocal,DirectRemote;internal TcpListener DirectListener;
   public void Dispose(){Adapter.Dispose();Peer.Dispose();if(DirectPeer!=null)DirectPeer.Dispose();if(DirectRemote!=null)DirectRemote.Close();if(DirectListener!=null)DirectListener.Stop();Mine.Dispose();Theirs.Dispose();}
  }
- static async Task<Rig> NewRig(bool strict,bool direct){
+ static async Task<Rig> NewRig(bool strict,bool direct,bool fast=false){
+  accelerated=fast;
   strictMode=strict;
   var profile=ServerProfile.Parse("{\"Version\":1,\"Name\":\"guard\",\"RendezvousUrl\":\""+url+"\",\"RelayUrl\":\""+url+"\",\"CertificateSha256\":\""+pin+"\"}");
   var cp=new ControlPlaneClient(profile);cp.RestoreCredentials(Target,"synthetic-bearer","SyntheticPw","2099-01-01T00:00:00Z");
@@ -70,8 +71,27 @@ internal static class Program {
    Check(P("{"+b+v1.Replace("\"transportKeepaliveVersion\":1","\"transportKeepaliveVersion\":0")+"}")==null,"zero keepalive rejected");
    Check(P("{"+b+v1.Replace("\"minFrameIntervalMs\":100","\"minFrameIntervalMs\":60")+"}")==null,"wrong minFrameIntervalMs rejected");
 
+   using(var r=await NewRig(true,false,true))
+   using(var bitmap=new System.Drawing.Bitmap(320,180,System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+   using(var still=new StillFrameEncoder()){
+    bitmap.SetPixel(1,2,System.Drawing.Color.Blue);
+    for(int sample=0;sample<4;sample++)still.Observe(bitmap);
+    var image=still.Refine(2,1,524000);
+    Check(image!=null&&r.Adapter.Descriptor.ScreenCadenceV1,"negotiated independent still");
+    var guard=new Guard();
+    await r.Adapter.SendFrameAsync(image,CancellationToken.None,guard.Invoke);
+    var data=Drain();
+    Check(data.Count==1&&guard.Calls==4,"still uses strict relay guards");
+    var plain=r.Peer.Open(1,data[0]);
+    typeof(SecureSessionAdapter).GetMethod("ReceiveFrame",F).Invoke(r.Adapter,new object[]{plain});
+    var received=(FramePacket)typeof(SecureSessionAdapter).GetField("latest",F).GetValue(r.Adapter);
+    using(var output=StillFrameEncoder.Decode(received))
+     Check(received.Lossless&&output.GetPixel(1,2).ToArgb()==System.Drawing.Color.Blue.ToArgb(),"encrypted loopback still decoded exactly");
+   }
    // 1. Strict v1 requires the guard; channel-1 SendAsync bypass rejected. Legacy keeps guard optional.
    using(var r=await NewRig(true,false)){
+    var unexpected=Frame(1);unexpected.Lossless=true;
+    Check(await Catch(r.Adapter.SendFrameAsync(unexpected,CancellationToken.None,new Guard().Invoke)) is InvalidDataException,"still without negotiation blocked");
     var e=await Catch(r.Adapter.SendFrameAsync(Frame(1),CancellationToken.None));
     Check(e is InvalidOperationException&&!(e is CaptureProofExpiredException)&&Drain().Count==0,"strict v1 SendFrameAsync without guard rejected, nothing sent");
     e=await Catch(r.Adapter.SendAsync(1,new byte[]{1,2,3},CancellationToken.None));
@@ -158,7 +178,7 @@ internal static class Program {
   }}catch{}
  }
  static string Descriptor(){return "{\"sessionId\":\""+Sid+"\",\"initiatorDeviceId\":\""+Initiator+"\",\"targetDeviceId\":\""+Target+"\",\"transportEpoch\":\""+Epoch+"\",\"sharingGeneration\":2,\"permissionBits\":15,\"permissionRevision\":7,\"geometryVersion\":3"+
-  (strictMode?",\"captureLeaseVersion\":1,\"captureLeaseMs\":250,\"minFrameIntervalMs\":100,\"transportKeepaliveVersion\":1":"")+"}";}
+  (accelerated?",\"captureLeaseVersion\":1,\"captureLeaseMs\":250,\"minFrameIntervalMs\":34,\"transportKeepaliveVersion\":1,\"screenCadenceVersion\":1":strictMode?",\"captureLeaseVersion\":1,\"captureLeaseMs\":250,\"minFrameIntervalMs\":100,\"transportKeepaliveVersion\":1":"")+"}";}
  static byte[] Respond(int code,byte[] body){var h=Encoding.ASCII.GetBytes("HTTP/1.1 "+code+" "+(code==200?"OK":"Accepted")+"\r\nContent-Type: application/json\r\nContent-Length: "+body.Length+"\r\nConnection: close\r\n\r\n");
   var r=new byte[h.Length+body.Length];Buffer.BlockCopy(h,0,r,0,h.Length);Buffer.BlockCopy(body,0,r,h.Length,body.Length);return r;}
  static X509Certificate2 CreateCert(){byte[] pfx;using(var rsa=RSA.Create(2048)){var req=new CertificateRequest("CN=localhost",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);

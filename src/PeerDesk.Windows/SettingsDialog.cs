@@ -12,7 +12,7 @@ namespace PeerDesk.Windows {
             var appearance=new FlowLayoutPanel{Name="AppearanceChoices",AutoSize=true,Dock=DockStyle.Fill,WrapContents=true,Margin=new Padding(0,0,0,10)};
             appearance.Controls.Add(Choice("언어",languages));
             appearance.Controls.Add(Choice("화면 모드",themes));
-            layout.Controls.Add(appearance,0,0);pages.Dock=DockStyle.Fill;layout.Controls.Add(pages,0,1);
+            layout.Controls.Add(appearance,0,0);pages.Multiline=true;pages.Dock=DockStyle.Fill;layout.Controls.Add(pages,0,1);
             appearance.Controls.Add(new Label{Text="v"+BuildVersion.Display,AutoSize=true,Margin=new Padding(8,7,0,4)});
             var close=new SoftButton{Name="CloseSettings",Text="닫기",AutoSize=true,DialogResult=DialogResult.Cancel,Anchor=AnchorStyles.Right,Margin=new Padding(0,10,0,0)};
             close.Click+=(s,e)=>Hide();layout.Controls.Add(close,0,2);CancelButton=close;Controls.Add(layout);
@@ -20,9 +20,9 @@ namespace PeerDesk.Windows {
             UiLocalization.Apply(this);
         }
         private static Control Choice(string caption,ComboBox choice){
-            var group=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,Margin=new Padding(0,0,16,0)};
-            group.Controls.Add(new Label{Text=caption,AutoSize=true,Margin=new Padding(0,7,8,4)});
-            choice.Margin=new Padding(0,3,0,3);group.Controls.Add(choice);return group;
+            var group=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.TopDown,WrapContents=false,Margin=new Padding(0,0,16,0)};
+            group.Controls.Add(new Label{Text=caption,AutoSize=true,Margin=new Padding(0,1,8,1)});
+            choice.Width=Math.Max(180,choice.Width);choice.Margin=new Padding(0,3,0,3);group.Controls.Add(choice);return group;
         }
         internal void ShowPage(Form owner,TabControl pages,TabPage page){
             if(page!=null&&pages.TabPages.Contains(page))pages.SelectedTab=page;

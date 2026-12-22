@@ -16,18 +16,36 @@
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
     <LangVersion>7.3</LangVersion>
     <RootNamespace>PeerDesk.Windows</RootNamespace>
-    <AssemblyName>RemoteBridge</AssemblyName>
-    <Product>RemoteBridge (리모트브리지)</Product>
-    <AssemblyTitle>RemoteBridge (리모트브리지)</AssemblyTitle>
-    <Description>RemoteBridge (리모트브리지) Windows 원격 연결 클라이언트</Description>
+    <AssemblyName>AADesk</AssemblyName>
+    <ApplicationIcon>AADesk.ico</ApplicationIcon>
+    <Company>AASystem</Company>
+    <Product>AADesk (에이에이데스크)</Product>
+    <AssemblyTitle>AADesk (에이에이데스크)</AssemblyTitle>
+    <Description>AADesk (에이에이데스크) Windows 원격 연결 클라이언트</Description>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Security" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="AADesk-Gold.png" LogicalName="PeerDesk.Windows.AADesk-Gold.png" />
     <EmbeddedResource Include="directory-bootstrap.embedded.json" LogicalName="PeerDesk.Windows.DirectoryBootstrap.json" />
   </ItemGroup>
   <ItemGroup><Compile Include="../PeerDesk.ReleaseSecurity/*.cs" Link="ReleaseSecurity/%(Filename)%(Extension)" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="Locales/*.json" LogicalName="PeerDesk.Windows.Locales.%(Filename)%(Extension)" /></ItemGroup>
+  <!-- Embed the pinned x64 codec; never deploy a loose DLL. -->
+  <ItemGroup Condition="'$(VideoCodecPath)' != ''">
+    <EmbeddedResource Include="$(VideoCodecPath)" LogicalName="PeerDesk.Windows.Video.x64.dll" WithCulture="false" />
+  </ItemGroup>
+  <Target Name="PinVideoCodec" BeforeTargets="PrepareForBuild" Condition="'$(VideoCodecPath)' != ''">
+    <GetFileHash Files="$(VideoCodecPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="VideoDigest" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>VideoDigest</_Parameter1>
+        <_Parameter2>$(VideoDigest)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 </Project>

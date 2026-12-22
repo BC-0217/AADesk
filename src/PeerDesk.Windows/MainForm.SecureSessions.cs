@@ -11,7 +11,7 @@ namespace PeerDesk.Windows {
         private readonly CheckBox inputPermissionChoice=new CheckBox{Name="AllowSessionInput",Text=UiLocalization.Text("상대가 내 PC의 마우스·키보드를 사용하도록 허용"),Checked=true,AutoSize=true};
         private readonly CheckBox textPermissionChoice=new CheckBox{Name="AllowSessionText",Text=UiLocalization.Text("상대가 보낸 글 받기 (받기 전에 확인)"),AutoSize=true};
         private readonly CheckBox filePermissionChoice=new CheckBox{Name="AllowSessionFiles",Text=UiLocalization.Text("상대가 보낸 파일 받기 (파일마다 확인)"),AutoSize=true};
-        private readonly CheckBox directScreenChoice=new CheckBox{Name="UseDirectScreen",Text=UiLocalization.Text("가능하면 화면을 두 PC 사이로 바로 보내기"),AutoSize=true};
+        private readonly CheckBox directScreenChoice=new CheckBox{Name="UseDirectScreen",Text=UiLocalization.Text("가능하면 PC끼리 직접 연결"),AutoSize=true};
         private readonly ComboBox directAddressChoice=new ComboBox{Name="DirectLocalAddress",DropDownStyle=ComboBoxStyle.DropDownList,Width=300};
         private readonly Dictionary<string,SecureSessionAdapter> secureChannels=new Dictionary<string,SecureSessionAdapter>();
         private SecurePeerIdentity deviceIdentity;
@@ -19,9 +19,13 @@ namespace PeerDesk.Windows {
         private bool UseSecure {get{return secureModeChoice.Checked;}}
         private int SessionPermissionBits {get{return 1|(inputPermissionChoice.Checked?2:0)|(textPermissionChoice.Checked?4:0)|(filePermissionChoice.Checked?8:0);}}
         private void AddSecureOptions(FlowLayoutPanel flow,string settingsPath){
-            AddReconnectOptions(flow);
+            flow.Controls.Add(ExperienceHeading("공유 권한"));
             identityFile=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath)),"device-identity.dpapi");
             foreach(var box in new[]{secureModeChoice,inputPermissionChoice,textPermissionChoice,filePermissionChoice,directScreenChoice}){
+                if(box==directScreenChoice){
+                    flow.Controls.Add(ExperienceHeading("연결 방식"));
+                    AddReconnectOptions(flow);
+                }
                 flow.Controls.Add(box);box.CheckedChanged+=(s,e)=>{
                     if(secureChoiceLoading)return;
                     if(sharing!=null||known.Any(x=>IsLive(x.Status))){secureChoiceLoading=true;box.Checked=!box.Checked;secureChoiceLoading=false;experienceWarning.Text=UiLocalization.Text("진행 중인 연결·승인 요청을 종료한 다음 보안·권한 설정을 바꿔 주세요.");}
@@ -46,7 +50,9 @@ namespace PeerDesk.Windows {
             try{await candidate.PrepareSecureAsync(ct);}catch(Exception ex)when(DiagPreparationFailure(true,DiagPreparation.Prepare,null,ex)){}
             var transport=new SessionTransportClient(c,sid);SecureSessionAdapter adapter=null;DiagPreparation stage=DiagPreparation.Transport;
             try{
-                var descriptor=await transport.ConfigureAsync(SessionPermissionBits,1,1,ct);
+                var mode=RoomModeOf(sid);
+                int permissions=mode=="view"?1:mode=="control"?(SessionPermissionBits&3):SessionPermissionBits;
+                var descriptor=await transport.ConfigureAsync(permissions,1,1,ct);
                 adapter=new SecureSessionAdapter(c,transport,descriptor,RequireDeviceIdentity(),ct);secureChannels.Add(sid,adapter);
                 RegisterSessionFeatures(adapter,c,sid);stage=DiagPreparation.Authenticate;
                 await adapter.AuthenticateAsync((local,remote)=>ConfirmPeerOnUiAsync(sid,local,remote,ct));stage=DiagPreparation.Direct;
@@ -68,6 +74,9 @@ namespace PeerDesk.Windows {
                     catch(InvalidOperationException ex)when(ControlPlaneClient.HttpStatus(ex)==404&&wait.ElapsedMilliseconds<10000){await Task.Delay(500,ct);}
                 }
                 if(!isCurrent())throw new OperationCanceledException();
+                var mode=RoomModeOf(sid);
+                if(mode!=null&&(!descriptor.IsStrictCaptureV1||(descriptor.PermissionBits & ~(mode=="view"?1:3))!=0))
+                    throw new InvalidDataException("Room permission mismatch.");
                 adapter=new SecureSessionAdapter(c,transport,descriptor,RequireDeviceIdentity(),ct);secureChannels.Add(sid,adapter);
                 RegisterSessionFeatures(adapter,c,sid);stage=DiagPreparation.Authenticate;
                 await adapter.AuthenticateAsync((local,remote)=>ConfirmPeerOnUiAsync(sid,local,remote,ct));stage=DiagPreparation.Direct;
@@ -75,7 +84,7 @@ namespace PeerDesk.Windows {
                 ct.ThrowIfCancellationRequested();if(!isCurrent())throw new OperationCanceledException();
                 var opened=new ViewerForm(c,sid,adapter);
                 opened.FormClosed+=(s,e)=>{RemoveSecureChannel(sid,adapter);};
-                ConfigureViewerFeatures(opened,adapter,c,sid);ConfigureReconnect(opened,adapter,c,sid);
+                ConfigureViewerFeatures(opened,adapter,c,sid);if(mode==null)ConfigureReconnect(opened,adapter,c,sid);
                 return opened;
             }catch(Exception ex)when(DiagPreparationFailure(false,stage,adapter,ex)){throw;}
             catch{if(adapter!=null)RemoveSecureChannel(sid,adapter);else transport.Dispose();throw;}

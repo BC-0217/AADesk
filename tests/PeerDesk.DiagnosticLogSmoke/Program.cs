@@ -66,11 +66,17 @@ static class Program
             DiagnosticLog.Event(DiagEvent.MainRefinement,corF,many);
             many[0]=DiagValue.Of(DiagKey.Value,123009);
             DiagnosticLog.Failure(DiagEvent.MainCleanup,corF,new MediaHttpException(409,null,"session-ended"),DiagValue.Of(DiagKey.ExHttpStatus,777),DiagValue.Of(DiagKey.ExHttpStatus,778));
+            var tx=new ScreenSamples();tx.Record(1,12345,false,false,40,38,4,46);tx.Record(2,54321,true,true,44,41,9,50);
+            tx.Suppressed=4;tx.Flush(false,c1);
+            var rx=new ScreenSamples();rx.Record(1,12345,false,false,decodeMs:5);rx.Record(4,54321,true,false,decodeMs:17);
+            rx.Flush(true,c1,DiagValue.Of(DiagKey.ScalePermille,1300));
             long corH=HookChecks();
             Marker(1);
             Check(WaitMarker(1),"events flushed by background writer");
             var lines=AllLines();
             string all=String.Join("\n",lines);
+            Check(lines.Any(x=>x.Contains("ScreenWindow")&&x.Contains("\"CaptureP95Ms\":41")&&x.Contains("\"EncodeP95Ms\":9")&&x.Contains("\"Suppressed\":4")),"sender reports capture and compression separately");
+            Check(lines.Any(x=>x.Contains("DisplayWindow")&&x.Contains("\"SequenceGaps\":2")&&x.Contains("\"DecodeP95Ms\":17")&&x.Contains("\"ScalePermille\":1300")),"viewer reports gaps and scaling");
             Check(secrets.All(s=>all.IndexOf(s,StringComparison.Ordinal)<0),"no message/inner/address/id/path text in log");
             Check(lines.All(ValidLine),"every line is structured JSON with typed keys and identifier-only strings");
             var adapter=Parse(lines).FirstOrDefault(d=>(string)d["ev"]=="AdapterFail");

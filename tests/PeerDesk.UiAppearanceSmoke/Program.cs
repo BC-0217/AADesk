@@ -15,7 +15,7 @@ static class Program {
     static IEnumerable<Control> Children(Control c){yield return c;foreach(Control child in c.Controls)foreach(var next in Children(child))yield return next;}
     static bool WithinAncestors(Control control){var rect=control.RectangleToScreen(control.ClientRectangle);for(var p=control.Parent;p!=null;p=p.Parent)if(!p.RectangleToScreen(p.ClientRectangle).Contains(rect))return false;return true;}
     static void Paint(Form form,string path){using(var bitmap=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,bitmap.Size));bitmap.Save(path,System.Drawing.Imaging.ImageFormat.Png);}}
-    [STAThread] static int Main(){
+    [STAThread] static int Main(string[] args){
         var watch=Stopwatch.StartNew();
         string dir=Path.Combine(Path.GetTempPath(),"remote-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
@@ -35,6 +35,149 @@ static class Program {
             UiLocalization.Select("ko",false);
             string settings=Path.Combine(dir,"settings.json");
             using(var form=new MainForm(Path.Combine(dir,"history.json"),settings,null)){
+                if(args.Contains("--rooms-headless")){
+                    var burger=Children(form).OfType<Button>().Single(x=>x.Name=="OpenSettingsMenu");
+                    Check(burger.ContextMenuStrip.Items["AboutItem"].Text=="프로그램 정보"&&burger.ContextMenuStrip.Items["SettingsItem"]!=null,"hamburger settings and about");
+                    Check(form.Text.StartsWith("AADesk")&&Children(form).Any(x=>x.Name=="AADeskWatermark"),"branded main and mark");
+                    using(var about=new AboutDialog()){
+                        Check(!about.ShowIcon,"about header uses wordmark only");
+                        var values=Children(about).OfType<Label>().Where(x=>x.Name.StartsWith("AboutValue")).OrderBy(x=>x.Name).Select(x=>x.Text);
+                        Check(values.SequenceEqual(new[]{"AADesk","Anywhere Access Desktop",BuildVersion.Display,"AASystem"}),"about metadata");
+                        var logo=Children(about).Single(x=>x.Name=="AboutLogo");
+                        using(var bmp=new Bitmap(logo.Width,logo.Height)){
+                            logo.DrawToBitmap(bmp,logo.ClientRectangle);
+                            Check(Enumerable.Range(5,bmp.Width-10).Any(x=>bmp.GetPixel(x,bmp.Height/2).R>bmp.GetPixel(x,bmp.Height/2).B+30),"embedded gold logo renders");
+                        }
+                    }
+                    int stopCalls=0;
+                    using(var indicator=new ShareIndicatorForm("Test",()=>stopCalls++,false)){
+                        Check(indicator.MinimizeBox&&indicator.ShowInTaskbar,"indicator minimizes to visible taskbar entry");
+                        Check(indicator.Text.Contains("화면만")&&!indicator.Text.Contains("키보드"),"view only status reflects actual permission");
+                        var stopMethod=typeof(ShareIndicatorForm).GetMethod("RequestStop",BindingFlags.Instance|BindingFlags.NonPublic);
+                        stopMethod.Invoke(indicator,null);stopMethod.Invoke(indicator,null);
+                        Check(stopCalls==1&&!indicator.Controls.Find("StopActiveShare",true).Single().Enabled,"stop command is idempotent");
+                    }
+                    using(var controlIndicator=new ShareIndicatorForm("Test",()=>stopCalls++,true)){
+                        Check(controlIndicator.Text.Contains("키보드"),"control indicator identifies input sharing");
+                        controlIndicator.Dismiss();
+                        Check(stopCalls==1,"dismiss does not repeat stop");
+                    }
+                    var settingsWindow=Field<SettingsDialog>(form,"settingsDialog");
+                    var sections=Children(settingsWindow).OfType<TabControl>().Single(x=>x.Name=="ExperienceSections");
+                    Check(sections.Multiline&&sections.TabPages.Count==4,"four responsive settings sections");
+                    using(var sample=new TabControl()){
+                        var panel=(FlowLayoutPanel)typeof(MainForm).GetMethod("ExperienceSection",BindingFlags.Instance|BindingFlags.NonPublic)
+                            .Invoke(form,new object[]{sample,"Sample","Layout"});
+                        panel.Dock=DockStyle.None;panel.Size=new Size(350,400);
+                        var caption=new Label{Text=string.Concat(Enumerable.Repeat("화면 공유 설정 테스트 ",10))};
+                        var dropdown=new ComboBox();panel.Controls.Add(caption);panel.Controls.Add(dropdown);
+                        foreach(float points in new[]{10f,15f}){
+                            panel.Font=new Font("Segoe UI",points);panel.PerformLayout();
+                            Check(caption.Height>=panel.Font.Height*2&&caption.Width==dropdown.Width&&dropdown.Width<panel.Width,
+                                "wrapped caption and bounded dropdown "+points);
+                        }
+                    }
+                    var navigation=Field<TabControl>(form,"mainUiTabs");
+                    UiLocalization.Apply(form);UiLocalization.Apply(settingsWindow);
+                    Check(navigation.Multiline&&sections.Multiline&&(SystemInformation.HighContrast||navigation.DrawMode==TabDrawMode.OwnerDrawFixed&&sections.DrawMode==TabDrawMode.OwnerDrawFixed),"shared tab style");
+                    var selectors=Children(form).Concat(Children(settingsWindow)).OfType<ComboBox>().ToArray();
+                    Check(selectors.Length>=8&&selectors.All(c=>c.ItemHeight>=UiLocalization.ChoiceExtent(c).Height),"all selector item heights");
+                    foreach(var c in selectors.Where(c=>c.Name.StartsWith("Room")||c.Name=="UiTheme"||c.Name=="ServerRole")){
+                        Check(c.Width>=UiLocalization.ChoiceExtent(c).Width,"closed selector fits "+c.Name);
+                    }
+                    Check(navigation.TabPages[1].Text=="연결 관리","plain language connection tab");
+                    UiTheme.Apply(form,true);
+                    var join=Field<Button>(form,"joinLobby");
+                    var leave=Field<Button>(form,"leaveLobby");
+                    var view=Field<Button>(form,"viewLobby");
+                    Check(join is SoftButton&&join.ForeColor.G>join.ForeColor.B,"green join");
+                    Check(leave.ForeColor.R>leave.ForeColor.G&&view.ForeColor.B>view.ForeColor.G,"red exit and blue view");
+                    UiTheme.Apply(form,false);
+                    Check(join.ForeColor==UiTheme.Foreground(false),"light theme restored");
+                    Check(navigation.TabPages.Count==3&&navigation.TabPages[0].Name=="HomePage"&&navigation.TabPages[1].Name=="SessionManagementPage"&&navigation.TabPages[2].Name=="RoomsPage","ID first, rooms third");
+                    Check(Field<TextBox>(form,"lobbyPassword").UseSystemPasswordChar&&!Field<CheckBox>(form,"lobbyAuto").Checked&&!Field<CheckBox>(form,"lobbyRemember").Checked,"masked, opt-in remember and rejoin");
+                    Check(!Field<Button>(form,"joinLobby").Enabled&&!Field<Button>(form,"controlLobby").Enabled&&!Field<Button>(form,"trustLobby").Enabled,"missing trust anchor fails closed");
+                    using(var fresh=new MainForm(Path.Combine(dir,"fresh.json"),settings,new DirectoryBootstrap("https://localhost:8443",new string('A',64),"test"))){
+                        Check(Field<Button>(fresh,"joinLobby").Enabled&&Field<Button>(fresh,"createLobby").Enabled,"room buttons ready without enrollment");
+                        Check(RoomRoster.ValidName(Field<TextBox>(fresh,"lobbyNick").Text)&&!Field<CheckBox>(fresh,"editNickname").Checked,"automatic nickname");
+                        Check(!Field<Button>(fresh,"controlLobby").Enabled,"no control before approval");
+                        var remotePassword=Field<TextBox>(fresh,"targetPasswordBox");
+                        var send=Field<Button>(fresh,"requestButton");
+                        Check(remotePassword.Enabled&&remotePassword.UseSystemPasswordChar&&Field<TextBox>(fresh,"targetBox").Enabled,"ID and masked password editable before registration");
+                        Check(!send.Enabled&&Field<Button>(fresh,"idSetupButton").Enabled,"unregistered: setup instead of sending");
+                        Action<string,object> set=(name,value)=>typeof(MainForm).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).SetValue(fresh,value);
+                        Action sync=()=>typeof(MainForm).GetMethod("RefreshIdConnection",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(fresh,null);
+                        set("client",new ControlPlaneClient(null));set("registrationVerified",true);set("passwordSynchronized",false);
+                        remotePassword.Text="test-only";sync();
+                        Check(send.Enabled&&remotePassword.Enabled,"incoming password sync does not gate outbound connection");
+                        set("passwordPollBusy",true);set("lifecycleBusy",true);sync();
+                        Check(send.Enabled&&remotePassword.Enabled&&remotePassword.Text=="test-only","background refresh preserves typing");
+                        set("passwordPollBusy",false);set("lifecycleBusy",false);set("roomId","test-room");sync();
+                        Check(!send.Enabled&&!remotePassword.Enabled&&remotePassword.Text=="","room isolates ID requests");
+                        set("roomId",null);sync();
+                        Check(send.Enabled&&remotePassword.Enabled,"ID request restored after room exit");
+                        set("registrationVerified",false);set("client",null);sync();
+                        Check(!send.Enabled,"lost registration blocks requests");
+                    }
+                    string sampleRoomId=new string('A',32);
+                    var encoded=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{roomId=sampleRoomId,name="테스트",peers=new[]{new{deviceId="1234567890",nickname="가"},new{deviceId="2345678901",nickname="나"}}});
+                    var roster=RoomRoster.Parse(encoded,"1234567890","테스트",sampleRoomId);
+                    Check(roster.peers.Length==2&&roster.peers[0].Self&&!roster.peers[1].Self,"roster identity");
+                    var install=typeof(MainForm).GetMethod("InstallRoster",BindingFlags.Instance|BindingFlags.NonPublic);
+                    var list=Field<ListBox>(form,"lobbyPeers");
+                    install.Invoke(form,new object[]{roster});
+                    Check(list.SelectedIndex==1&&Field<Button>(form,"leaveLobby").Parent.Parent==Field<TableLayoutPanel>(form,"roomMembers"),"sole remote selected and exit on roster");
+                    int changes=0;list.SelectedIndexChanged+=(s,e)=>changes++;
+                    install.Invoke(form,new object[]{roster});
+                    Check(changes==0,"heartbeat keeps selection without rebuilding");
+                    install.Invoke(form,new object[]{RoomRoster.Parse(encoded.Replace("2345678901","3456789012"),"1234567890","테스트",sampleRoomId)});
+                    Check(list.SelectedIndex==-1&&!Field<Button>(form,"controlLobby").Enabled,"replacement never inherits selection");
+                    Field<ComboBox>(form,"roomSize").SelectedIndex=1;
+                    Check(Field<ComboBox>(form,"sizeChoice").SelectedIndex==1,"720p cap mirrored");
+                    var fps=Field<ComboBox>(form,"roomFps");
+                    fps.SelectedIndex=3;
+                    Check(Field<ComboBox>(form,"fpsChoice").SelectedIndex==3,"room mirrors 30fps cap");
+                    Field<ComboBox>(form,"fpsChoice").SelectedIndex=0;
+                    Check(fps.SelectedIndex==0,"settings mirror auto cap");
+                    var quality=Field<ComboBox>(form,"roomQuality");
+                    quality.SelectedIndex=2;
+                    Check(Field<ComboBox>(form,"qualityChoice").SelectedIndex==2,"room speed preference applied");
+                    Field<ComboBox>(form,"qualityChoice").SelectedIndex=0;
+                    Check(quality.SelectedIndex==0,"auto preference mirrors back");
+                    typeof(MainForm).GetMethod("ResetRoomLocal",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(form,null);
+                    Check(list.Items.Count==0&&!Field<Button>(form,"viewLobby").Enabled,"leave resets roster");
+                    foreach(var bad in new[]{encoded.Replace(sampleRoomId,new string('B',32)),encoded.Replace("2345678901","1234567890"),encoded.Replace("1234567890","9876543210")}){
+                        bool refusedRoom=false;try{RoomRoster.Parse(bad,"1234567890","테스트",sampleRoomId);}catch(InvalidDataException){refusedRoom=true;}
+                        Check(refusedRoom,"reject stale sampleRoomId, duplicate identity, or missing self");
+                    }
+                    var file=Path.Combine(dir,"sampleRoomId.dpapi");
+                    var pref=new RoomProfile{Binding="test-binding",Name="테스트",Nickname="가",RoomId=sampleRoomId,Password="synthetic-sampleRoomId-value",Auto=true};
+                    pref.Save(file);
+                    Check(!System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(file)).Contains(pref.Password)&&RoomProfile.Load(file,pref.Binding).Auto,"encrypted preference round trip");
+                    Check(RoomProfile.Load(file,"other-binding")==null,"no replay on different registration");
+                    new RoomProfile().Save(file);
+                    Check(RoomProfile.Load(file,pref.Binding)==null,"forget profile");
+                    using(var consent=new ConnectionConsentForm(sampleRoomId,"2345678901")){
+                        consent.DescribeRoom("나",true);
+                        Check(Children(consent).OfType<Button>().Any(x=>x.Name=="ApproveConnection"&&x.Text==catalogs["ko"]["room39"]&&x.Text.Contains("보기만")),"view-only consent");
+                    }
+                    var cp=new ControlPlaneClient(null);
+                    var parser=typeof(ControlPlaneClient).GetMethod("ParseSessionList",BindingFlags.Instance|BindingFlags.NonPublic);
+                    string rows=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{sessions=new[]{new{
+                        sessionId=sampleRoomId,initiatorDeviceId="1234567890",targetDeviceId="2345678901",status="Pending",
+                        createdAt="2026-12-16T22:00:00Z",authorizationKind="manual",authorizationRevision=0,runtimeEpoch=(string)null,autoApprovalEligible=false,roomMode="view"}}});
+                    var parsed=(List<SessionItem>)parser.Invoke(cp,new object[]{rows,true});
+                    Check(parsed.Single().RoomMode=="view"&&!parsed[0].AutoApprovalEligible,"view session parses with no password grant");
+                    bool invalidMode=false;
+                    try{parser.Invoke(cp,new object[]{rows.Replace("view","invalid"),true});}catch(TargetInvocationException ex){invalidMode=ex.InnerException is InvalidDataException;}
+                    Check(invalidMode,"unknown room mode rejected");
+                    foreach(var language in UiLocalization.Languages){
+                        UiLocalization.Select(language.Code,false);
+                        UiLocalization.Apply(form);
+                        Check(navigation.TabPages[2].Text==catalogs[language.Code]["room0"],"rooms label "+language.Code);
+                    }
+                    Console.WriteLine("ROOM_HEADLESS_PASS "+count);return 0;
+                }
                 form.Show();Application.DoEvents();
                 var tabs=Field<TabControl>(form,"mainUiTabs");
                 var settingsTabs=Field<TabControl>(form,"settingsTabs");
@@ -44,12 +187,13 @@ static class Program {
                 var request=Field<Button>(form,"requestButton");
                 var target=Field<TextBox>(form,"targetBox");
                 var password=Field<TextBox>(form,"targetPasswordBox");
-                Check(tabs.TabPages.Count==2&&tabs.TabPages[0].Name=="HomePage"&&tabs.TabPages[1].Name=="SessionManagementPage","main window keeps only home and sessions");
+                Check(tabs.TabPages.Count==3&&tabs.TabPages[0].Name=="HomePage"&&tabs.TabPages[1].Name=="SessionManagementPage"&&tabs.TabPages[2].Name=="RoomsPage","room, ID and session tabs");
                 Check(!Children(form).Contains(settingsTabs)&&settingsTabs.Parent!=null&&!dialog.Visible,"settings removed from main and preserved in hidden separate window");
                 Check(languages.DropDownStyle==ComboBoxStyle.DropDownList&&languages.Items.Count==7&&languages.SelectedIndex==0,"language dropdown defaults to Korean");
                 Check(themes.DropDownStyle==ComboBoxStyle.DropDownList&&themes.SelectedIndex==0,"theme dropdown defaults to light");
                 Check(form.Text.Contains(BuildVersion.Display),"main title displays actual assembly version");
                 var menu=Children(form).OfType<Button>().Single(x=>x.Name=="OpenSettingsMenu");menu.PerformClick();Application.DoEvents();
+                menu.ContextMenuStrip.Items["SettingsItem"].PerformClick();menu.ContextMenuStrip.Close();Application.DoEvents();
                 Check(dialog.Visible&&dialog.Owner==form,"hamburger opens owned settings window");
                 Check(settingsTabs.TabPages.Count>=3,"security, server and convenience settings remain available");
                 var save=Field<Button>(form,"saveInputsNowButton");

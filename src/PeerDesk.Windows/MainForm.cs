@@ -31,7 +31,7 @@ namespace PeerDesk.Windows
         private readonly TextBox targetBox=new TextBox { Name="TargetDeviceId", Width=270, Font=new Font("Malgun Gothic",14f), Margin=new Padding(4,2,4,8) };
         private readonly TextBox targetPasswordBox=new TextBox { Name="TargetPassword", UseSystemPasswordChar=true, Width=270, Font=new Font("Malgun Gothic",14f), Margin=new Padding(4,2,4,8) };
         private readonly TabPage homePage=new TabPage(UiLocalization.Text("홈")) { Name="HomePage" };
-        private readonly TabPage sessionPage=new TabPage(UiLocalization.Text("세션 관리")) { Name="SessionManagementPage" };
+        private readonly TabPage sessionPage=new TabPage(UiLocalization.Text("연결 관리")) { Name="SessionManagementPage" };
         private readonly TabPage serverPage=new TabPage(UiLocalization.Text("서버 설정")) { Name="ServerSettingsPage" };
         private Button copyIdButton,copyPasswordButton,copyAllButton;
         private readonly ListBox sessions=new ListBox { Name="Sessions", Dock=DockStyle.Fill, HorizontalScrollbar=true };
@@ -47,7 +47,8 @@ namespace PeerDesk.Windows
         private readonly SettingsStore settingsStore;
         private SettingsState storedSettings;
         private bool settingsInvalid,storedCredentialPending,registrationVerified,registrationRejected;
-        private bool passwordSynchronized,passwordPollBusy;
+        private bool passwordSynchronized,passwordPollBusy,waitingForIdRequest;
+        private Button idSetupButton;
         private readonly System.Windows.Forms.Timer passwordTimer=new System.Windows.Forms.Timer { Interval=1000 };
         private readonly CancellationTokenSource passwordCancellation=new CancellationTokenSource();
         private readonly Stopwatch passwordWatch=Stopwatch.StartNew();
@@ -118,16 +119,18 @@ namespace PeerDesk.Windows
             this.autoCaptureScope=autoCaptureScope;
             try { if(bootstrap!=null)bootstrap.Validate();directoryBootstrap=bootstrap; } catch { directoryBootstrap=null; }
             history=new ConnectionHistory(historyPath);
+            roomPreferencePath=Path.GetFullPath(settingsPath)+".room.dpapi";
             settingsStore=new SettingsStore(settingsPath);
             try { storedSettings=settingsStore.Load();profileBox.Text=storedSettings.ProfileJson??"";storedCredentialPending=storedSettings.IsRegistered; }
             catch(Exception ex) { settingsInvalid=true;storedSettings=new SettingsState { ProfileJson="" };historyWriteWarning=UiLocalization.Text("설정 오류: ")+ex.Message; }
-            Text=UiLocalization.Text("RemoteBridge — 리모트브리지  v")+BuildVersion.Display;
+            Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Text=UiLocalization.Text("AADesk — 에이에이데스크  v")+BuildVersion.Display;
             Font=new Font("Malgun Gothic",9.75f);
             Width=900; Height=720; MinimumSize=new Size(760,620);
             var root=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=3, Padding=new Padding(12) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); root.RowStyles.Add(new RowStyle(SizeType.Percent,100)); root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var warning=new Label { Text=UiLocalization.Text("PW 자동 접근이 켜져 있으면 올바른 PW로 화면·입력 공유가 시작됩니다. 공란 요청은 직접 승인해야 합니다."), AutoSize=true, ForeColor=Color.DarkRed, Font=new Font(Font,FontStyle.Bold), Padding=new Padding(0,0,0,8) };
+            var warning=new Label { Text=UiLocalization.Text("자동 연결을 켜면 비밀번호를 아는 사람이 승인 없이 내 화면을 보고 제어할 수 있습니다."), AutoSize=true, ForeColor=Color.DarkRed, Font=new Font(Font,FontStyle.Bold), Padding=new Padding(0,0,0,8) };
             root.Controls.Add(warning,0,0);
             var homeLayout=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=2, RowCount=2, Padding=new Padding(10), BackColor=Color.FromArgb(247,249,252) };
             homeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50)); homeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
@@ -140,21 +143,27 @@ namespace PeerDesk.Windows
             leftFlow.Controls.Add(expiryLabel);
             var copyRow=new FlowLayoutPanel { AutoSize=true, WrapContents=true, Margin=new Padding(0,4,0,0), MaximumSize=new Size(300,0) };
             copyIdButton=Button(UiLocalization.Text("ID 복사"),CopyId);copyIdButton.Name="CopyDeviceId";copyRow.Controls.Add(copyIdButton);
-            copyPasswordButton=Button(UiLocalization.Text("PW 복사"),CopyPassword);copyPasswordButton.Name="CopyTemporaryPassword";copyRow.Controls.Add(copyPasswordButton);
+            copyPasswordButton=Button(UiLocalization.Text("비밀번호 복사"),CopyPassword);copyPasswordButton.Name="CopyTemporaryPassword";copyRow.Controls.Add(copyPasswordButton);
             copyAllButton=Button(UiLocalization.Text("모두 복사"),CopyAll);copyAllButton.Name="CopyAllCredentials";copyRow.Controls.Add(copyAllButton);
             leftFlow.Controls.Add(copyRow);
             var passwordRow=new FlowLayoutPanel { AutoSize=true, WrapContents=true, Margin=new Padding(0) };
-            var togglePasswordButton=Button(UiLocalization.Text("표시/숨김"),ToggleOwnPassword);togglePasswordButton.Name="TogglePassword";passwordRow.Controls.Add(togglePasswordButton);
+            var togglePasswordButton=Button(UiLocalization.Text("보기 / 숨기기"),ToggleOwnPassword);togglePasswordButton.Name="TogglePassword";passwordRow.Controls.Add(togglePasswordButton);
             rotateButton=Button(UiLocalization.Text("새 비밀번호"),RotatePassword); rotateButton.Name="RotatePassword"; passwordRow.Controls.Add(rotateButton);
             leftFlow.Controls.Add(passwordRow);
 
             var rightFlow=Card(UiLocalization.Text("다른 PC에 연결"));
             rightFlow.Controls.Add(Caption(UiLocalization.Text("상대 ID"))); rightFlow.Controls.Add(targetBox);
-            rightFlow.Controls.Add(Caption(UiLocalization.Text("상대 임시/고정 PW (공란: 승인 요청)"))); rightFlow.Controls.Add(targetPasswordBox);
+            rightFlow.Controls.Add(Caption(UiLocalization.Text("상대 비밀번호 (선택)"))); rightFlow.Controls.Add(targetPasswordBox);
             requestButton=Button(UiLocalization.Text("연결 요청"),RequestSession); requestButton.Name="RequestConnection"; requestButton.Font=new Font(Font.FontFamily,11f,FontStyle.Bold); requestButton.Padding=new Padding(16,4,16,4); rightFlow.Controls.Add(requestButton);
-            rightFlow.Controls.Add(new Label { Text=UiLocalization.Text("PW가 맞으면 자동 연결됩니다(상대가 허용한 경우). PW 공란은 승인 요청입니다. 중지는 [세션 관리]에서 할 수 있습니다."),AutoSize=true,MaximumSize=new Size(290,0),ForeColor=Color.DimGray,Margin=new Padding(4,8,4,0) });
+            idSetupButton=Button(UiLocalization.Text("서버 등록"),PrepareIdConnection);
+            idSetupButton.Name="PrepareIdConnection";
+            rightFlow.Controls.Add(idSetupButton);
+            targetPasswordBox.KeyDown+=(s,e)=>{
+                if(e.KeyCode==Keys.Enter&&requestButton.Enabled){e.SuppressKeyPress=true;requestButton.PerformClick();}
+            };
+            rightFlow.Controls.Add(new Label { Text=UiLocalization.Text("비밀번호를 비우면 상대에게 승인을 요청합니다. 연결은 [연결 관리]에서 종료하세요."),AutoSize=true,MaximumSize=new Size(290,0),ForeColor=Color.DimGray,Margin=new Padding(4,8,4,0) });
             homeLayout.Controls.Add(leftFlow.Parent,0,0); homeLayout.Controls.Add(rightFlow.Parent,1,0);
-            var historyGroup=new GroupBox { Text=UiLocalization.Text("최근 연결 기록 (더블클릭하면 상대 ID 입력)"),Dock=DockStyle.Fill,Padding=new Padding(8) };
+            var historyGroup=new GroupBox { Text=UiLocalization.Text("최근 연결 · 두 번 누르면 ID 입력"),Dock=DockStyle.Fill,Padding=new Padding(8) };
             historyList.BorderStyle=BorderStyle.None;historyList.IntegralHeight=false;
             historyGroup.Controls.Add(historyList);homeLayout.Controls.Add(historyGroup,0,1);homeLayout.SetColumnSpan(historyGroup,2);
             historyList.DoubleClick+=HistoryDoubleClick;
@@ -162,18 +171,18 @@ namespace PeerDesk.Windows
 
             var connectLayout=new TableLayoutPanel { Dock=DockStyle.Fill, ColumnCount=1, RowCount=2, Padding=new Padding(10), BackColor=Color.FromArgb(247,249,252) };
             connectLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100)); connectLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var sessionGroup=new GroupBox { Text=UiLocalization.Text("대기·진행 세션"), Dock=DockStyle.Fill, Padding=new Padding(8) };
+            var sessionGroup=new GroupBox { Text=UiLocalization.Text("연결 요청 및 진행 상황"), Dock=DockStyle.Fill, Padding=new Padding(8) };
             sessions.IntegralHeight=false;
             sessionGroup.Controls.Add(sessions); connectLayout.Controls.Add(sessionGroup,0,0);
             var actions=new FlowLayoutPanel { Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,Padding=new Padding(0,6,0,0) };
-            refreshButton=Button(UiLocalization.Text("대기 새로고침"),RefreshPending);
+            refreshButton=Button(UiLocalization.Text("새로고침"),RefreshPending);
             approveButton=Button(UiLocalization.Text("승인"),delegate { Decide(true); }); approveButton.Name="ApproveSession";
-            rejectButton=Button(UiLocalization.Text("거절"),delegate { Decide(false); });
+            rejectButton=Button(UiLocalization.Text("거절"),delegate { Decide(false); });rejectButton.Name="RejectSession";
             connectButton=Button(UiLocalization.Text("연결"),Connect); connectButton.Name="ConnectSession";
             viewerButton=Button(UiLocalization.Text("화면 보기"),OpenViewer);viewerButton.Name="OpenViewer";
-            shareStartButton=Button(UiLocalization.Text("화면 공유 시작"),StartShare);
-            shareStopButton=Button(UiLocalization.Text("화면 공유 중지"),StopShare);
-            disconnectButton=Button(UiLocalization.Text("연결 해제/취소"),Revoke); disconnectButton.Name="DisconnectSession";
+            shareStartButton=Button(UiLocalization.Text("화면 공유 시작"),StartShare);shareStartButton.Name="ShareStart";
+            shareStopButton=Button(UiLocalization.Text("화면 공유 중지"),StopShare);shareStopButton.Name="ShareStop";
+            disconnectButton=Button(UiLocalization.Text("연결 종료 / 취소"),Revoke); disconnectButton.Name="DisconnectSession";
             refreshButton.Name="RefreshPending";rejectButton.Name="RejectSession";shareStartButton.Name="StartShare";shareStopButton.Name="StopShare";
             actions.Controls.Add(refreshButton);actions.Controls.Add(approveButton);actions.Controls.Add(rejectButton);actions.Controls.Add(connectButton);
             actions.Controls.Add(viewerButton);actions.Controls.Add(shareStartButton);actions.Controls.Add(shareStopButton);actions.Controls.Add(disconnectButton);
@@ -218,9 +227,24 @@ namespace PeerDesk.Windows
             BuildRolePages(settingsPage,settingsLayout);
             settingsTabs.TabPages.Add(homePage);settingsTabs.TabPages.Add(sessionPage);InitializeAccessPolicy();settingsTabs.TabPages.Add(serverPage);InitializeExperience(settingsPath);
             InitializeUiExperience(root);
+            Action updateWarning=()=>UiLocalization.Bind(warning,mainUiTabs.SelectedTab==roomPage
+                ?"방에 들어와도 내 PC를 제어하려면 별도 승인이 필요합니다."
+                :"자동 연결을 켜면 비밀번호를 아는 사람이 승인 없이 내 화면을 보고 제어할 수 있습니다.");
+            mainUiTabs.SelectedIndexChanged+=(s,e)=>updateWarning();
+            updateWarning();
             InitializeSemanticStatusLocalization();
 
-            var bottom=new TableLayoutPanel { Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=2,Padding=new Padding(0,6,0,0) };
+            var bottom=new TableLayoutPanel { Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=2,Padding=new Padding(0,6,0,0) };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var mark=new BrandMark(true){Name="AADeskWatermark",Anchor=AnchorStyles.Right,Margin=new Padding(12,0,4,0)};
+            bottom.Controls.Add(mark,1,0);bottom.SetRowSpan(mark,2);
+            Action fitStatus=()=>{
+                var limit=new Size(Math.Max(120,ClientSize.Width-root.Padding.Horizontal-mark.Width-mark.Margin.Horizontal-12),0);
+                if(status.MaximumSize!=limit)status.MaximumSize=limit;
+                if(historyWarningLabel.MaximumSize!=limit)historyWarningLabel.MaximumSize=limit;
+            };
+            ClientSizeChanged+=(s,e)=>fitStatus();mark.SizeChanged+=(s,e)=>fitStatus();fitStatus();
             bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             historyWarningLabel.Text=history.Warning??"";
             status.Text=UiLocalization.Text("서버 프로필을 설정하고 등록하세요.");
@@ -244,7 +268,7 @@ namespace PeerDesk.Windows
             resetButton.Enabled=storedCredentialPending&&!settingsInvalid;
             SetDeviceDisplay(storedCredentialPending?storedSettings.DeviceId:null);
             expiryLabel.Text=storedCredentialPending?"":UiLocalization.Text("등록 후 표시");
-            status.Text=settingsInvalid?historyWriteWarning:(storedCredentialPending?UiLocalization.Text("저장된 장치 등록을 서버에서 확인합니다."):UiLocalization.Text("미등록 — 서버 설정 후 등록하세요."));
+            status.Text=settingsInvalid?historyWriteWarning:(storedCredentialPending?UiLocalization.Text("저장된 장치 등록을 서버에서 확인합니다."):"");
             InitializeSavedInputs();
             FormClosing+=OnClosing;
             FormClosed+=(s,e)=>{ClearOwnerKey();roomSharedPassword=null;roomVerifiedId=null;if(hostHelp!=null&&!hostHelp.IsDisposed)hostHelp.Close();hostHelp=null;};
@@ -253,7 +277,7 @@ namespace PeerDesk.Windows
             Activated+=(s,e)=>{if(!passwordPollBusy&&passwordWatch.ElapsedMilliseconds-lastPasswordCheckMs>=5000)nextPasswordCheckMs=passwordWatch.ElapsedMilliseconds;};
             passwordTimer.Start();
             FormClosed+=(s,e)=>{passwordTimer.Stop();passwordTimer.Dispose();passwordCancellation.Cancel();passwordCancellation.Dispose();};
-            snapshotTimer.Tick+=async (s,e)=>{CheckSharingStopped();SyncShareIndicator();AccessPolicyTick();if(passwordWatch.ElapsedMilliseconds>=nextSnapshotMs)await PollSnapshotAsync();};
+            snapshotTimer.Tick+=async (s,e)=>{CheckSharingStopped();SyncShareIndicator();if(!IsRoomGuest)AccessPolicyTick();if(passwordWatch.ElapsedMilliseconds>=nextSnapshotMs)await PollSnapshotAsync();};
             snapshotTimer.Start();
             FormClosed+=(s,e)=>{StopPresence();snapshotTimer.Stop();snapshotTimer.Dispose();InvalidateAutomation();};
         }
@@ -261,7 +285,8 @@ namespace PeerDesk.Windows
         // ---- Phase 19: consent-gated automation ------------------------------------------------------------------------
         // A (requester): only the sid created by THIS registration's RequestSession may auto-connect once on Approved and
         // auto-open the viewer once on Connected. B (target): only a sid approved through an explicit ConnectionConsentForm
-        // click may auto-start sharing once on Connected, bound to URL+pin, epoch, own ID, requester ID and capture scope.
+        // click, an existing password grant or a per-visit explicit trusted-device grant may auto-start sharing once.
+        // All paths retain URL+pin, epoch, own ID, requester ID and capture-scope checks.
         // STOP/reset/close/profile change bump the epoch and drop every authority synchronously, before any await.
         private sealed class AutoRequest { public string SessionId,Binding,OwnId,TargetId; public ControlPlaneClient Client; public long Epoch; public bool ConnectAttempted,ViewerOpened; }
         private sealed class ConsentGrant { public string SessionId,Binding,OwnId,RequesterId; public ControlPlaneClient Client; public long Epoch; public CaptureScope Scope; public bool StartAttempted,Activated; public string PasswordEpoch; public CancellationTokenSource StartCancellation; }
@@ -387,6 +412,10 @@ namespace PeerDesk.Windows
         private bool GrantValid(ConsentGrant g)
         {
             ConsentGrant current;var c=client;
+            if(g!=null&&automaticRoomSessions.Contains(g.SessionId)&&!g.Activated){
+                var automatic=known.FirstOrDefault(x=>x.SessionId==g.SessionId);
+                if(automatic==null||!CanAutoApproveRoom(automatic))return false;
+            }
             return g!=null&&consentGrants.TryGetValue(g.SessionId,out current)&&ReferenceEquals(current,g)&&g.Epoch==autoEpoch&&!shutdownBusy&&registrationVerified
                 &&c!=null&&ReferenceEquals(c,g.Client)&&c.DeviceId==g.OwnId&&ClientBinding(c)==g.Binding&&ReferenceEquals(g.Scope,autoCaptureScope)&&(g.PasswordEpoch==null||g.Activated||AccessRuntimeValid(g.Client,g.PasswordEpoch));
         }
@@ -423,6 +452,8 @@ namespace PeerDesk.Windows
                 if(!IsLive(item.Status)){DropAuthority(item.SessionId,item.Status=="Revoked"?"session-ended":item.Status=="Expired"?"expired":null);continue;}
                 if(item.TargetDeviceId==own&&item.Status=="Pending"&&item.InitiatorDeviceId!=own&&promptedSessions.Add(item.SessionId)) {
                     if(item.AutoApprovalEligible&&item.AuthorizationKind!="manual"&&AccessRuntimeValid(c,item.RuntimeEpoch))AutoApprovePassword(c,item);
+                    else if(item.RoomMode!=null&&!acceptRoomRequests.Checked)SubmitDecision(item.SessionId,item.InitiatorDeviceId,false,false);
+                    else if(item.RoomMode!=null&&CanAutoApproveRoom(item))SubmitDecision(item.SessionId,item.InitiatorDeviceId,true,true);
                     else consentQueue.Enqueue(item);
                 }
                 if(item.Status!="Pending"&&activeConsent!=null&&activeConsent.SessionId==item.SessionId){var d=activeConsent;activeConsent=null;d.Dismiss();}
@@ -443,6 +474,7 @@ namespace PeerDesk.Windows
             if(sharing!=null&&sharing.SessionId==sid){DiagCleanup(sharing,DiagCleanupSite.TerminalDrop,confirmedEndReason,null);sharing.CancelLocal(confirmedEndReason);CleanupTerminalSession(sid);}
             else if(viewer!=null&&!viewer.IsDisposed&&viewer.SessionId==sid)CleanupTerminalSession(sid);
             ConsentGrant removedGrant;if(consentGrants.TryGetValue(sid,out removedGrant)&&removedGrant.StartCancellation!=null){removedGrant.StartCancellation.Cancel();removedGrant.StartCancellation.Dispose();}
+            automaticRoomSessions.Remove(sid);
             consentGrants.Remove(sid);
             if(autoRequest!=null&&autoRequest.SessionId==sid)autoRequest=null;
             if(activeConsent!=null&&activeConsent.SessionId==sid){var d=activeConsent;activeConsent=null;d.Dismiss();}
@@ -468,6 +500,7 @@ namespace PeerDesk.Windows
                 var latest=known.FirstOrDefault(x=>x.SessionId==item.SessionId);
                 if(latest==null||latest.Status!="Pending")continue;
                 var dialog=new ConnectionConsentForm(item.SessionId,item.InitiatorDeviceId);
+                if(latest.RoomMode!=null)dialog.DescribeRoom(RoomPeerName(item.InitiatorDeviceId),latest.RoomMode=="view");
                 activeConsent=dialog;
                 dialog.Decided+=OnConsentDecided;
                 dialog.FormClosed+=(s,e)=>{if(ReferenceEquals(activeConsent,dialog))activeConsent=null;if(!shutdownBusy&&!IsDisposed)BeginInvoke(new Action(ShowNextConsent));};
@@ -475,23 +508,33 @@ namespace PeerDesk.Windows
                 return;
             }
         }
-        private async void OnConsentDecided(ConnectionConsentForm dialog,bool approve)
+        private void OnConsentDecided(ConnectionConsentForm dialog,bool approve)
         {
-            if(!ReferenceEquals(activeConsent,dialog))return; // dismissed/invalidated: no decision is sent
+            if(!ReferenceEquals(activeConsent,dialog))return;
+            SubmitDecision(dialog.SessionId,dialog.RequesterId,approve,false);
+        }
+        private async void SubmitDecision(string sessionId,string requesterId,bool approve,bool roomAuto)
+        {
+            var requested=known.FirstOrDefault(x=>x.SessionId==sessionId);
+            if(requested==null||requested.Status!="Pending")return;
+            string requestedRoom=roomId;
+            if(requested.RoomMode!=null&&approve&&(requestedRoom==null||!RoomLive))return;
             var c=client;long epoch=autoEpoch;var token=automationCancellation.Token;
             if(c==null||!registrationVerified||shutdownBusy)return;
-            var grant=approve?new ConsentGrant { SessionId=dialog.SessionId,RequesterId=dialog.RequesterId,OwnId=c.DeviceId,Binding=ClientBinding(c),Client=c,Epoch=epoch,Scope=autoCaptureScope }:null;
+            var grant=approve?new ConsentGrant { SessionId=sessionId,RequesterId=requesterId,OwnId=c.DeviceId,Binding=ClientBinding(c),Client=c,Epoch=epoch,Scope=autoCaptureScope }:null;
             try
             {
-                var updated=await c.DecideAsync(dialog.SessionId,approve,token);
+                var updated=await c.DecideAsync(sessionId,approve,token);
                 if(epoch!=autoEpoch||!ReferenceEquals(client,c)||shutdownBusy||IsDisposed)return;
-                if(updated.SessionId!=dialog.SessionId||updated.InitiatorDeviceId!=dialog.RequesterId||updated.TargetDeviceId!=c.DeviceId)throw new InvalidOperationException(UiLocalization.Text("서버 승인 응답이 요청과 일치하지 않습니다."));
+                if(requested.RoomMode!=null&&(roomId!=requestedRoom||!RoomLive||roomAuto&&!CanAutoApproveRoom(requested)))return;
+                if(updated.RoomMode!=requested.RoomMode||updated.SessionId!=sessionId||updated.InitiatorDeviceId!=requesterId||updated.TargetDeviceId!=c.DeviceId)throw new InvalidOperationException(UiLocalization.Text("서버 승인 응답이 요청과 일치하지 않습니다."));
                 var before=known.FirstOrDefault(x=>x.SessionId==updated.SessionId);
                 if(before==null||before.Status!=updated.Status){Add(updated);Record(updated);}
                 if(approve&&(updated.Status=="Approved"||updated.Status=="Connected"))
                 {
+                    if(roomAuto)automaticRoomSessions.Add(sessionId);
                     consentGrants[grant.SessionId]=grant;
-                    status.Text=UiLocalization.Text("승인했습니다. 상대가 연결하면 전체 화면·입력 공유가 자동으로 시작됩니다. [화면 공유 중지]로 언제든 중지할 수 있습니다.");
+                    status.Text=updated.RoomMode=="view"?UiLocalization.Text("화면 보기만 승인했습니다."):UiLocalization.Text("승인했습니다. 상대가 연결하면 전체 화면·입력 공유가 자동으로 시작됩니다. [화면 공유 중지]로 언제든 중지할 수 있습니다.");
                     if(updated.Status=="Connected"&&GrantValid(grant))AutoStartShare(grant);
                 }
                 else status.Text=approve?UiLocalization.Text("서버 상태: ")+updated.Status:UiLocalization.Text("연결 요청을 거절했습니다.");
@@ -519,7 +562,7 @@ namespace PeerDesk.Windows
             if(!RequestValid(r)||r.ViewerOpened)return;
             r.ViewerOpened=true; // once: an explicitly closed viewer is never reopened automatically
             if(viewer!=null&&!viewer.IsDisposed)return;
-            try{var created=UseSecure?await MakeSecureViewerAsync(r.Client,r.SessionId,automationCancellation.Token,()=>RequestValid(r)):new ViewerForm(r.Client,r.SessionId);if(!RequestValid(r)){created.Dispose();return;}viewer=created;var opened=viewer;viewer.FormClosed+=(a,b)=>{if(ReferenceEquals(viewer,opened))viewer=null;};viewer.Show(this);status.Text=UiLocalization.Text("연결되었습니다. 상대가 공유를 시작하면 화면이 표시됩니다.");}
+            try{var created=(UseSecure||RoomModeOf(r.SessionId)!=null)?await MakeSecureViewerAsync(r.Client,r.SessionId,automationCancellation.Token,()=>RequestValid(r)):new ViewerForm(r.Client,r.SessionId);if(!RequestValid(r)){created.Dispose();return;}viewer=created;ShowRemoteViewer(created);status.Text=UiLocalization.Text("연결되었습니다. 상대가 공유를 시작하면 화면이 표시됩니다.");}
             catch(Exception ex){status.Text=UiLocalization.Text("화면 보기 열기 실패: ")+ex.Message;}
         }
         private async void AutoStartShare(ConsentGrant g)
@@ -531,7 +574,7 @@ namespace PeerDesk.Windows
                 await lifecycleGate.WaitAsync(token);acquired=true;
                 if(!GrantValid(g)||sharing!=null||IsDisposed)return;
                 var candidate=new MediaSharingSession(g.Client,g.SessionId,g.Scope){RequestStatefulInput=true};ApplyExperience(candidate);sharing=candidate;
-                try{if(UseSecure)await PrepareSecureTargetAsync(candidate,g.Client,g.SessionId,token);await candidate.StartAsync(token);}
+                try{if(UseSecure||RoomModeOf(g.SessionId)!=null)await PrepareSecureTargetAsync(candidate,g.Client,g.SessionId,token);await candidate.StartAsync(token);}
                 catch(Exception ex){DiagCleanup(candidate,DiagCleanupSite.StartFailure,null,ex);RemoveSecureChannel(g.SessionId);if(ReferenceEquals(sharing,candidate))sharing=null;candidate.Dispose();if(!shutdownBusy&&!IsDisposed)status.Text=UiLocalization.Text("자동 공유 시작 실패: ")+ex.Message;return;}
                 if(!GrantValid(g))
                 {
@@ -542,7 +585,7 @@ namespace PeerDesk.Windows
                     return;
                 }
                 g.Activated=true;monitoredSharing=candidate;shareStopDiagnostic=null;
-                status.Text=UiLocalization.Text("● 승인한 요청(")+g.RequesterId+UiLocalization.Text(")에 화면·마우스·키보드 공유 중 — 언제든 중지할 수 있습니다.");
+                status.Text=RoomModeOf(g.SessionId)=="view"?UiLocalization.Text("● 화면만 공유 중"):UiLocalization.Text("● 승인한 요청(")+g.RequesterId+UiLocalization.Text(")에 화면·마우스·키보드 공유 중 — 언제든 중지할 수 있습니다.");
             }
             catch(OperationCanceledException){ }
             catch(Exception ex){if(!shutdownBusy&&!IsDisposed)status.Text=UiLocalization.Text("자동 공유 오류: ")+ex.Message;}
@@ -629,7 +672,7 @@ namespace PeerDesk.Windows
             AddOwnerRow(owner,UiLocalization.Text("새 표시 이름"),hostDisplayNameBox,2);
             AddOwnerRow(owner,UiLocalization.Text("새 참가 비밀번호"),hostJoinPasswordBox,3);
             hostSaveButton=Button(UiLocalization.Text("설정 저장"),HostSaveSettings);hostSaveButton.Name="HostSaveSettings";owner.Controls.Add(hostSaveButton,1,4);
-            owner.Controls.Add(new Label {Text=UiLocalization.Text("새 비밀번호를 비우면 기존 값 유지 · 입력 시 8~128자로 변경"),AutoSize=true,MaximumSize=new Size(450,0)},1,5);
+            owner.Controls.Add(new Label {Text=UiLocalization.Text("변경하려면 8~128자 입력 · 비우면 그대로 유지"),AutoSize=true,MaximumSize=new Size(450,0)},1,5);
             owner.Controls.Add(aliasMirror,1,6);
             owner.Controls.Add(new Label {Text=UiLocalization.Text("표시 이름은 게스트 접속 이름 및 공개 프로필 이름과 다릅니다."),AutoSize=true,MaximumSize=new Size(450,0)},1,7);
             owner.Controls.Add(HelpRow(CreateHostHelpButton("HelpDisplayName",UiLocalization.Text("? 표시 이름"),HostHelpForm.DisplayName),CreateHostHelpButton("HelpJoinPassword",UiLocalization.Text("? 참가 비밀번호"),HostHelpForm.JoinPassword)),1,8);
@@ -714,8 +757,9 @@ namespace PeerDesk.Windows
         private async void OnShown(object sender,EventArgs e)
         {
             if(settingsInvalid){settingsTabs.SelectedTab=serverPage;status.Text=historyWriteWarning;SetRegistered(false);return;}
-            if(!storedCredentialPending){settingsTabs.SelectedTab=serverPage;status.Text=directoryBootstrap!=null?UiLocalization.Text("미등록 — 서버 주인에게 받은 서버 ID와 서버 PW를 입력하세요."):(String.IsNullOrWhiteSpace(profileBox.Text)?UiLocalization.Text("미등록 — 참가자는 서버 주인에게 받은 서버 ID/PW를, 서버 주인은 서버 주소·지문을 먼저 입력하세요."):UiLocalization.Text("미등록 — 서버 주인은 [서버 연결 확인] 후 서버 관리키로 인증하고 서버 ID/PW를 정하세요."));SetRegistered(false);return;}
+            if(!storedCredentialPending){status.Text="";SetRegistered(false);return;}
             await ResumeStoredRegistrationAsync();
+            if(registrationVerified&&!shutdownBusy&&!IsDisposed)RestoreRoom();
         }
         private async Task ResumeStoredRegistrationAsync()
         {
@@ -761,6 +805,7 @@ namespace PeerDesk.Windows
         private SettingsState BuildSettingsState(ControlPlaneClient c) { return BuildSettingsState(c,profileBox.Text); }
         private SettingsState BuildSettingsState(ControlPlaneClient c,string profileJson)
         {
+            if(c.RoomGuest)throw new InvalidOperationException();
             return new SettingsState { ProfileJson=profileJson,IsRegistered=true,DeviceId=c.DeviceId,BearerToken=c.Token,
                 TemporaryPassword=c.TemporaryPassword,PasswordExpiresAt=c.PasswordExpiresAt,
                 BoundServerUrl=c.ServerUrl,BoundCertificateSha256=c.CertificateSha256,PasswordAutoAccess=passwordAutoAccess.Checked,SavedInputs=CloneStoredSavedInputs() };
@@ -861,7 +906,7 @@ namespace PeerDesk.Windows
                 settingsStore.Save(saved);
                 storedSettings=saved;storedCredentialPending=true;registrationRejected=false;client=candidate;registrationVerified=true;
                 inviteBox.Clear();SetDeviceDisplay(candidate.DeviceId);ShowPassword(candidate);UpdateHistoryList();
-                status.Text=UiLocalization.Text("등록 완료. ID와 임시 비밀번호가 이 Windows 사용자 계정에 암호화되어 보관됩니다.");
+                status.Text=UiLocalization.Text("등록 완료. 내 ID와 임시 비밀번호를 이 계정에 암호화해 저장했습니다.");
             } catch(Exception ex){ShowError(ex);}
             finally {if(acquired)lifecycleGate.Release();lifecycleBusy=false;if(!shutdownBusy&&!IsDisposed)SetRegistered(registrationVerified);}
         }
@@ -1093,11 +1138,12 @@ namespace PeerDesk.Windows
             resetButton.Enabled=(active||storedCredentialPending)&&!lifecycleBusy&&!settingsInvalid;
             registerButton.Enabled=!active&&!settingsInvalid&&!lifecycleBusy&&(!storedCredentialPending||registrationRejected);
             inviteBox.Enabled=!active&&!lifecycleBusy&&!settingsInvalid&&(!storedCredentialPending||registrationRejected);
+            if(IsRoomGuest){active=false;resetButton.Enabled=false;}
             rotateButton.Enabled=active;
             copyIdButton.Enabled=active;copyPasswordButton.Enabled=active&&passwordSynchronized;copyAllButton.Enabled=active&&passwordSynchronized;
-            requestButton.Enabled=active&&passwordSynchronized;targetBox.Enabled=active&&passwordSynchronized;targetPasswordBox.Enabled=active&&passwordSynchronized;
             refreshButton.Enabled=active;approveButton.Enabled=active;rejectButton.Enabled=active;connectButton.Enabled=active;
-            viewerButton.Enabled=active;shareStartButton.Enabled=active;shareStopButton.Enabled=active;disconnectButton.Enabled=active;
+            viewerButton.Enabled=active;shareStartButton.Enabled=active;shareStopButton.Enabled=disconnectButton.Enabled=active||IsRoomGuest;
+            RefreshRoomControls();
         }
         private void ShowPassword(ControlPlaneClient c)
         {
@@ -1119,6 +1165,7 @@ namespace PeerDesk.Windows
         private async Task RejectDeviceAuthenticationAsync()
         {
             registrationVerified=false;registrationRejected=true;
+            ResetRoomLocal();
             HideUnsynchronizedPassword(UiLocalization.Text("장치 인증이 거부되었습니다. 다시 참가해야 합니다."));
             InvalidateAutomation();
             try{await StopShareCore();}catch{}
@@ -1127,7 +1174,7 @@ namespace PeerDesk.Windows
         // Single UI-context coordinator: bounded requests, no overlap, profile/reset serialized by the same lifecycle gate.
         internal async Task RefreshPasswordStateAsync()
         {
-            if(passwordPollBusy||lifecycleBusy||shutdownBusy||!registrationVerified||client==null)return;
+            if(IsRoomGuest||passwordPollBusy||lifecycleBusy||shutdownBusy||!registrationVerified||client==null)return;
             passwordPollBusy=true;lifecycleBusy=true;bool acquired=false;var current=client;
             lastPasswordCheckMs=passwordWatch.ElapsedMilliseconds;
             nextPasswordCheckMs=passwordWatch.ElapsedMilliseconds+15000;
@@ -1177,12 +1224,12 @@ namespace PeerDesk.Windows
         private async void RotatePassword()
         {
             if(lifecycleBusy||shutdownBusy||!registrationVerified)return;
-            lifecycleBusy=true;bool acquired=false;HideUnsynchronizedPassword(UiLocalization.Text("새 임시 비밀번호 발급 중입니다."));SetRegistered(true);
+            lifecycleBusy=true;bool acquired=false;HideUnsynchronizedPassword(UiLocalization.Text("새 임시 비밀번호를 만드는 중입니다."));SetRegistered(true);
             try
             {
                 await lifecycleGate.WaitAsync();acquired=true;var c=RegisteredClient();
                 await Task.Run(()=>c.RotatePassword());if(shutdownBusy)return;
-                var saved=BuildSettingsState(c);settingsStore.Save(saved);storedSettings=saved;ShowPassword(c);status.Text=UiLocalization.Text("새 임시 비밀번호가 발급되었습니다.");
+                var saved=BuildSettingsState(c);settingsStore.Save(saved);storedSettings=saved;ShowPassword(c);status.Text=UiLocalization.Text("임시 비밀번호가 바뀌었습니다.");
             }
             catch(UnauthorizedAccessException){if(!shutdownBusy)await RejectDeviceAuthenticationAsync();}
             catch(Exception){if(!shutdownBusy)HideUnsynchronizedPassword(UiLocalization.Text("서버 변경/로컬 저장 실패로 재확인이 필요합니다. 기존 연결은 유지됩니다."));}
@@ -1202,6 +1249,7 @@ namespace PeerDesk.Windows
         {
             if(lifecycleBusy||shutdownBusy)return;
             InvalidateAutomation();
+            ResetRoomLocal();
             lifecycleBusy=true;Enabled=false;bool acquired=false;
             try {
                 await lifecycleGate.WaitAsync();acquired=true;
@@ -1219,24 +1267,62 @@ namespace PeerDesk.Windows
                 if(!shutdownBusy&&!IsDisposed){Enabled=true;SetRegistered(client!=null);}
             }
         }
-        private void RequestSession()
+        private bool CanRetryRegistration { get { return !settingsInvalid&&storedCredentialPending&&!registrationRejected; } }
+        private async void PrepareIdConnection()
         {
+            if(shutdownBusy||lifecycleBusy||roomBusy)return;
+            if(roomId!=null){mainUiTabs.SelectedTab=roomPage;return;}
+            if(registrationVerified)return;
+            if(CanRetryRegistration){await ResumeStoredRegistrationAsync();return;}
+            roleBox.SelectedIndex=0;
+            OpenServerSettings();
+            guestAliasBox.Focus();
+        }
+        private void RefreshIdConnection()
+        {
+            if(idSetupButton==null||IsDisposed||shutdownBusy)return;
+            bool inRoom=roomId!=null||IsRoomGuest;
+            bool verified=registrationVerified&&client!=null&&!inRoom;
+            // A local incoming password is not required to request access to another PC.
+            targetBox.Enabled=targetPasswordBox.Enabled=!inRoom&&!waitingForIdRequest;
+            requestButton.Visible=verified;
+            requestButton.Enabled=verified&&!roomBusy&&!waitingForIdRequest&&(!lifecycleBusy||passwordPollBusy);
+            idSetupButton.Visible=!verified;
+            idSetupButton.Enabled=!verified&&!lifecycleBusy&&!roomBusy;
+            UiLocalization.Bind(idSetupButton,inRoom?"공유방":CanRetryRegistration?"서버 연결 확인":"서버 등록");
+            if(inRoom)targetPasswordBox.Clear();
+        }
+        private async void RequestSession()
+        {
+            if(waitingForIdRequest||shutdownBusy||roomBusy||roomId!=null||IsRoomGuest)return;
+            if(passwordPollBusy){
+                var original=client;
+                string pendingId=targetBox.Text,pendingPassword=targetPasswordBox.Text;
+                int epoch=roomEpoch;
+                waitingForIdRequest=true;RefreshIdConnection();
+                try{
+                    await lifecycleGate.WaitAsync(passwordCancellation.Token);
+                    lifecycleGate.Release();
+                }catch(OperationCanceledException){return;}
+                finally{waitingForIdRequest=false;RefreshIdConnection();}
+                if(IsDisposed||shutdownBusy||pendingId!=targetBox.Text||pendingPassword!=targetPasswordBox.Text||!ReferenceEquals(original,client)||roomEpoch!=epoch||roomBusy||roomId!=null||IsRoomGuest)return;
+            }
             if(lifecycleBusy||shutdownBusy)return;
             if(!registrationVerified||client==null){status.Text=UiLocalization.Text("서버에 먼저 참가해야 합니다.");return;}
             reconnectAvailable=true;
             string target=targetBox.Text.Trim(),password=targetPasswordBox.Text;
             Run(()=>{try{var c=RegisteredClient();var item=c.Request(target,password);Add(item);Record(item);
                 if(item.InitiatorDeviceId==c.DeviceId&&item.Status=="Pending")autoRequest=new AutoRequest { SessionId=item.SessionId,OwnId=c.DeviceId,TargetId=item.TargetDeviceId,Binding=ClientBinding(c),Client=c,Epoch=autoEpoch };
-                status.Text=item.AutoApprovalEligible?UiLocalization.Text("비밀번호가 확인되었습니다. 상대 PC의 자동 연결을 기다립니다."):UiLocalization.Text("연결 요청을 보냈습니다. 상대의 승인을 기다립니다.");}finally{targetPasswordBox.Clear();}});
+                status.Text=item.AutoApprovalEligible?UiLocalization.Text("비밀번호가 맞습니다. 상대 PC에 연결 중입니다."):UiLocalization.Text("연결 요청을 보냈습니다. 상대의 승인을 기다립니다.");}finally{targetPasswordBox.Clear();}});
         }
-        private void RefreshPending(){if(lifecycleBusy||shutdownBusy)return;Run(()=>{var c=RegisteredClient();foreach(var item in c.Pending()){bool wasKnown=known.Any(x=>x.SessionId==item.SessionId);Add(item);string other=item.TargetDeviceId==c.DeviceId?item.InitiatorDeviceId:item.TargetDeviceId;if(!wasKnown||!history.Contains(c.ServerUrl,c.CertificateSha256,other,item.Status))Record(item);}status.Text=UiLocalization.Text("대기 세션을 새로 고쳤습니다.");});}
+        private void RefreshPending(){if(lifecycleBusy||shutdownBusy)return;Run(()=>{var c=RegisteredClient();foreach(var item in c.Pending()){bool wasKnown=known.Any(x=>x.SessionId==item.SessionId);Add(item);string other=item.TargetDeviceId==c.DeviceId?item.InitiatorDeviceId:item.TargetDeviceId;if(!wasKnown||!history.Contains(c.ServerUrl,c.CertificateSha256,other,item.Status))Record(item);}status.Text=UiLocalization.Text("연결 요청을 새로 확인했습니다.");});}
         private void Decide(bool approve){if(lifecycleBusy||shutdownBusy)return;var s=Selected();if(s==null)return;Run(()=>{var updated=RegisteredClient().Decide(s.SessionId,approve);Add(updated);Record(updated);status.Text=approve?UiLocalization.Text("승인했습니다. 대상 장치에서 별도로 화면 공유를 시작해야 합니다."):UiLocalization.Text("요청을 거절했습니다.");});}
         private void Connect()
         {
             if(lifecycleBusy||shutdownBusy)return;
             var s=Selected();if(s==null)return;
             if(s.InitiatorDeviceId!=deviceBox.Text){MessageBox.Show(this,UiLocalization.Text("연결은 요청한 장치에서 시작해야 합니다."));return;}
-            Run(()=>{var updated=RegisteredClient().Connect(s.SessionId);Add(updated);Record(updated);status.Text=updated.Status=="Connected"?UiLocalization.Text("서버가 연결됨 상태를 확인했습니다. 화면 보기는 별도로 열 수 있으며, 대상이 공유를 시작해야 합니다."):UiLocalization.Text("서버 상태: ")+updated.Status;});
+            Run(()=>{var updated=RegisteredClient().Connect(s.SessionId);Add(updated);Record(updated);status.Text=updated.Status=="Connected"?UiLocalization.Text("연결됐습니다. 상대가 공유를 시작하면 [화면 보기]를 누르세요."):UiLocalization.Text("서버 상태: ")+updated.Status;});
         }
         private async void StartShare()
         {
@@ -1248,11 +1334,11 @@ namespace PeerDesk.Windows
                 var s=Selected();if(s==null)return;var c=RegisteredClient();
                 if(s.TargetDeviceId!=c.DeviceId){MessageBox.Show(this,UiLocalization.Text("화면 공유는 대상 장치에서 시작해야 합니다."));return;}
                 if(sharing!=null){MessageBox.Show(this,UiLocalization.Text("이미 화면 공유가 있습니다. 먼저 중지하십시오."));return;}
-                if(MessageBox.Show(this,UiLocalization.Text("전체 화면이 전송되며 상대가 마우스와 키보드를 제어할 수 있습니다. 계속하시겠습니까?"),UiLocalization.Text("화면·입력 공유 동의"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                if(MessageBox.Show(this,s.RoomMode=="view"?UiLocalization.Text("전체 화면을 보여 줄까요? 제어는 허용하지 않습니다."):UiLocalization.Text("상대방이 전체 화면을 보고 마우스와 키보드를 제어할 수 있습니다. 허용할까요?"),UiLocalization.Text("화면·입력 공유 동의"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 if(epoch!=autoEpoch||shutdownBusy||token.IsCancellationRequested)return;
                 var candidate=new MediaSharingSession(c,s.SessionId,autoCaptureScope){RequestStatefulInput=true};ApplyExperience(candidate);sharing=candidate;
                 try {
-                    if(UseSecure)await PrepareSecureTargetAsync(candidate,c,s.SessionId,token);
+                    if(UseSecure||s.RoomMode!=null)await PrepareSecureTargetAsync(candidate,c,s.SessionId,token);
                     await candidate.StartAsync(token);
                     if(epoch!=autoEpoch||shutdownBusy||token.IsCancellationRequested){
                         if(ReferenceEquals(sharing,candidate))sharing=null;
@@ -1260,7 +1346,7 @@ namespace PeerDesk.Windows
                         try{await candidate.StopAsync();}finally{candidate.Dispose();}return;
                     }
                     monitoredSharing=candidate;shareStopDiagnostic=null;
-                    status.Text=UiLocalization.Text("● 화면·마우스·키보드 공유 중 — 언제든 중지할 수 있습니다.");
+                    status.Text=s.RoomMode=="view"?UiLocalization.Text("● 화면만 공유 중"):UiLocalization.Text("● 화면·마우스·키보드 공유 중 — 언제든 중지할 수 있습니다.");
                 }catch(Exception ex){DiagCleanup(candidate,DiagCleanupSite.StartFailure,null,ex);RemoveSecureChannel(s.SessionId);if(ReferenceEquals(sharing,candidate))sharing=null;candidate.Dispose();if(!(ex is OperationCanceledException)&&!shutdownBusy)ShowError(ex);}
             }catch(OperationCanceledException){}
             catch(Exception ex){if(!shutdownBusy)ShowError(ex);}finally{if(acquired)lifecycleGate.Release();}
@@ -1286,10 +1372,10 @@ namespace PeerDesk.Windows
         {
             if(lifecycleBusy||shutdownBusy||lifecycleGate.CurrentCount==0)return;var s=Selected();if(s==null)return;
             try{var c=RegisteredClient();if(s.InitiatorDeviceId!=c.DeviceId||s.Status!="Connected"){MessageBox.Show(this,UiLocalization.Text("연결한 장치의 연결 완료 세션만 볼 수 있습니다."));return;}
-                if(viewer!=null&&!viewer.IsDisposed){viewer.Activate();return;}var epoch=autoEpoch;viewer=UseSecure?await MakeSecureViewerAsync(c,s.SessionId,automationCancellation.Token,()=>!shutdownBusy&&epoch==autoEpoch&&ReferenceEquals(client,c)):new ViewerForm(c,s.SessionId);viewer.FormClosed+=(a,b)=>viewer=null;viewer.Show(this);
+                if(viewer!=null&&!viewer.IsDisposed){viewer.Activate();return;}var epoch=autoEpoch;viewer=(UseSecure||s.RoomMode!=null)?await MakeSecureViewerAsync(c,s.SessionId,automationCancellation.Token,()=>!shutdownBusy&&epoch==autoEpoch&&ReferenceEquals(client,c)):new ViewerForm(c,s.SessionId);ShowRemoteViewer(viewer);
             }catch(Exception ex){ShowError(ex);}
         }
-        private void Revoke(){if(lifecycleBusy||shutdownBusy)return;var s=Selected();if(s==null)return;DropAuthority(s.SessionId);Run(()=>{var item=RegisteredClient().Revoke(s.SessionId);Add(item);Record(item);status.Text=UiLocalization.Text("서버가 세션 취소를 확인했습니다.");});}
+        private void Revoke(){if(lifecycleBusy||shutdownBusy)return;var s=Selected();if(s==null)return;DropAuthority(s.SessionId);Run(()=>{var item=RegisteredClient().Revoke(s.SessionId);Add(item);Record(item);status.Text=UiLocalization.Text("연결 요청을 취소했습니다.");});}
         private void Add(SessionItem item){int i=known.FindIndex(x=>x.SessionId==item.SessionId);if(i>=0)known[i]=item;else known.Add(item);Rebuild();}
         private void Rebuild(){var selected=Selected();sessions.BeginUpdate();sessions.Items.Clear();foreach(var item in known)sessions.Items.Add(item);if(selected!=null)for(int i=0;i<sessions.Items.Count;i++)if(((SessionItem)sessions.Items[i]).SessionId==selected.SessionId)sessions.SelectedIndex=i;sessions.EndUpdate();}
         private SessionItem Selected(){return sessions.SelectedItem as SessionItem;}
@@ -1310,7 +1396,7 @@ namespace PeerDesk.Windows
         {
             var item=historyList.SelectedItem as ConnectionHistoryRecord;if(item==null)return;
             targetBox.Text=item.TargetDeviceId;targetPasswordBox.Clear();ShowHomePage();
-            status.Text=UiLocalization.Text("최근 연결한 상대 ID를 불러왔습니다. 임시 PW 또는 고정 PW를 입력하면 바로 연결하며, 비워 두면 상대에게 승인을 요청합니다.");
+            status.Text=UiLocalization.Text("상대 ID를 불러왔습니다. 비밀번호를 비우면 상대에게 승인을 요청합니다.");
         }
         private void Run(Action action){try{action();}catch(Exception ex){ShowError(ex);}}
  
@@ -1325,7 +1411,14 @@ namespace PeerDesk.Windows
         {
             if(shutdownComplete)return;e.Cancel=true;if(shutdownBusy)return;if(!PersistInputsOnClose())return;shutdownBusy=true;InvalidateAutomation();snapshotTimer.Stop();ClearOwnerKey();Enabled=false;passwordTimer.Stop();passwordCancellation.Cancel();
             await lifecycleGate.WaitAsync();
-            try{if(viewer!=null&&!viewer.IsDisposed){await viewer.CloseSessionAsync();viewer.Close();viewer=null;}await StopShareCore();RevokeKnownWithin(2000);shutdownComplete=true;}
+            try{if(viewer!=null&&!viewer.IsDisposed){await viewer.CloseSessionAsync();viewer.Close();viewer=null;}await StopShareCore();RevokeKnownWithin(2000);
+                if(roomId!=null&&client!=null){
+                    using(var stop=new CancellationTokenSource(1500)){
+                        try{await client.SendJsonAsync("POST","/api/v2/rooms/leave",new {roomId},stop.Token);}
+                        catch{ /* server heartbeat expiry is the fallback */ }
+                    }
+                }
+                shutdownComplete=true;}
             finally{lifecycleGate.Release();}
             if(!IsDisposed&&IsHandleCreated)BeginInvoke(new Action(Close));
         }

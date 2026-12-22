@@ -26,7 +26,7 @@ internal static class HelperFixture
         using(var r=new BinaryReader(new MemoryStream(Convert.FromBase64String(input)),Encoding.UTF8)){
             string dir=r.ReadString(),floor=r.ReadString(),stage=r.ReadString();int pid=r.ReadInt32();long ticks=r.ReadInt64();
             byte[] manifest=Bytes(r),signature=Bytes(r),modulus=Bytes(r),exponent=Bytes(r),approved=Bytes(r);
-            var p=new UpdateApplyPolicy(dir,"RemoteBridge.exe",floor,new RSAParameters{Modulus=modulus,Exponent=exponent},
+            var p=new UpdateApplyPolicy(dir,"AADesk.exe",floor,new RSAParameters{Modulus=modulus,Exponent=exponent},
                 "fixture","preview","windows-x64",approved,new Version(10,0),2);
             string backup=UpdateApplyHelper.Apply(p,new UpdateApplyJob{Manifest=manifest,Signature=signature,
                 StagedBasename=stage,ParentProcessId=pid,ParentStartUtcTicks=ticks},CancellationToken.None);
@@ -35,18 +35,18 @@ internal static class HelperFixture
     }
     public static void Run()
     {
-        string dir=Path.Combine(Path.GetTempPath(),"RemoteBridgeHelper-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-        string dest=Path.Combine(dir,"RemoteBridge.exe"),floorPath=Path.Combine(dir,"floor.bin");
+        string dir=Path.Combine(Path.GetTempPath(),"AADeskHelper-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+        string dest=Path.Combine(dir,"AADesk.exe"),floorPath=Path.Combine(dir,"floor.bin");
         byte[] old={1,2,3},next={4,5,6,7};File.WriteAllBytes(dest,old);
         using(var rsa=new RSACryptoServiceProvider(2048))using(var sha=SHA256.Create()){
             long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var m=new ReleaseManifest{Product="RemoteBridge",Channel="preview",Platform="windows-x64",ReleaseId="fixture-r2",
-                ArtifactName="RemoteBridge.exe",KeyId="fixture",MinimumOS="6.1",Sequence=2,IssuedAt=now-5,ExpiresAt=now+300,
+            var m=new ReleaseManifest{Product="AADesk",Channel="preview",Platform="windows-x64",ReleaseId="fixture-r2",
+                ArtifactName="AADesk.exe",KeyId="fixture",MinimumOS="6.1",Sequence=2,IssuedAt=now-5,ExpiresAt=now+300,
                 ArtifactLength=next.Length,Sha256=sha.ComputeHash(next),MinimumSchema=1,MaximumSchema=2};
             byte[] canonical=m.Encode(),sig=rsa.SignData(canonical,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
             var key=rsa.ExportParameters(false);byte[] approved=sha.ComputeHash(canonical);
             var verified=SignedReleaseVerifier.Verify(canonical,sig,key,"fixture","preview","windows-x64",DateTimeOffset.UtcNow,new Version(10,0),2);
-            var policy=new UpdateApplyPolicy(dir,"RemoteBridge.exe",floorPath,key,"fixture","preview","windows-x64",approved,new Version(10,0),2);
+            var policy=new UpdateApplyPolicy(dir,"AADesk.exe",floorPath,key,"fixture","preview","windows-x64",approved,new Version(10,0),2);
             policy.OpenFloor().InitializeExplicit();string stage=UpdateFiles.Stage(verified,new MemoryStream(next),dir);
             using(var parent=Start("--helper-parent",false))using(var helper=Start("--helper-child",true)){
                 using(var message=new MemoryStream()){

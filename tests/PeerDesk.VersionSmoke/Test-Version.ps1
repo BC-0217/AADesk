@@ -43,4 +43,16 @@ $xml.Project.PropertyGroup.Version = '0.2.0-preview.1'
 $xml.Save($versionPath)
 Update
 Check ((Version).Version -eq '0.2.0-preview.1' -and (Version).FileVersion -eq '0.2.0.1' -and (Version).AssemblyVersion -eq '0.2.0.0' -and (Version).InformationalVersion -eq '0.2.0-preview.1') 'manual version assignment repairs all metadata without an extra increment'
+[IO.File]::WriteAllText($source, "class Example {}`r`n", $encoding)
+Update
+$base = (Version).Version
+[IO.File]::WriteAllText($source, "class Example {}`n", $encoding)
+Update
+Check ((Version).Version -eq $base) 'checkout line endings do not consume a version'
+foreach ($item in @('Logo.png','App.ico','Video.cpp')) {
+    [IO.File]::WriteAllBytes((Join-Path $dir $item),[byte[]](1,2,3))
+    Update
+    Check ((Version).Version -ne $base) ('shipped input tracked: ' + $item)
+    $base = (Version).Version
+}
 Write-Output ('PASS total=' + $count + ' elapsedMs=' + $watch.ElapsedMilliseconds)

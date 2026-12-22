@@ -1,5 +1,15 @@
 # Verification, test scope and known issues
 
+## v0.1.0-preview.57 — AADesk
+
+Release from an isolated export of the staged sources. Windows .NET Framework 4.8, x64 native helper embedded; the release EXE and linked smoke copies matched SHA-256 `37d470f2cbf548de5f0d1545956c203e4c7d04670c31f0bf008b23c820608405`. Server ZIP SHA-256 `48f1d0c79d88eb4b12a0562d8458520deaaa141dea279eead0b0f71f97395762` (framework-dependent Linux x64, five runtime files + operator guide; expanded bytes compared).
+
+- UiAppearanceSmoke --rooms-headless 86 (including menu, metadata and gold logo); InputFlowSmoke 86, --video synthetic 720p + 1080p encode/decode with pixel checks, --relay-window 20.
+- CaptureProofSmoke 68, CaptureSendGuardSmoke 52, OpaqueCloseSmoke 23, DiagnosticLogSmoke PASS, AdaptiveQualitySmoke 39.
+- Server fixtures: SessionSnapshotSmoke PASS including guest/cross-room isolation and expiry, CaptureLeaseServerSmoke 35. VersionSmoke 24 includes CRLF/LF stability and shipped assets.
+- Earlier unchanged update code: ReleaseSecuritySmoke 23, floor 12, historical receipts 3. Not a production signing operation or live upgrade.
+- These are isolated checks, not physical input or a two-device WAN test. No new claim about actual FPS, secure desktop, complete IME fidelity, Linux production installation, high DPI, GPU acceleration or long-running stability. Earlier sections below describe older releases only.
+
 ## Release v0.1.0-preview.28 — settings spacing and soft buttons
 
 Windows EXE:1240576 bytes; SHA256 15818F6EA2178184095C513167988FF58DB0DE15FF3B63C4B51A8837A152035F; MVID bfc2c54a-b6ac-4d72-be32-95769b84e201. Fresh exact-product UiAppearanceSmoke:143 checks passed, runtime18.049s/build+run22.047s. The separate source-linked PeerTrustSmoke passed14 checks. Product build:0 warnings/errors.

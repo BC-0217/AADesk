@@ -13,8 +13,8 @@ namespace PeerDesk.Windows {
             flow.Controls.Add(new Label{Text=UiLocalization.Text("상대 PC 보안 키 지문 (SHA-256)"),AutoSize=true});
             flow.Controls.Add(new TextBox{Name="PeerIdentityFingerprint",Text=fingerprint,ReadOnly=true,Width=510});
             var check=new CheckBox{Name="PeerCodeCompared",Text=UiLocalization.Text("상대방과 확인 코드가 같은지 직접 확인했습니다."),Width=510};flow.Controls.Add(check);
-            var row=new FlowLayoutPanel{AutoSize=true};var ok=new Button{Name="TrustPeer",Text=UiLocalization.Text("이 PC 신뢰"),DialogResult=DialogResult.OK,Enabled=false,AutoSize=true};
-            var cancel=new Button{Text=UiLocalization.Text("취소"),DialogResult=DialogResult.Cancel,AutoSize=true};row.Controls.Add(ok);row.Controls.Add(cancel);flow.Controls.Add(row);
+            var row=new FlowLayoutPanel{AutoSize=true};var ok=new SoftButton{Name="TrustPeer",Text=UiLocalization.Text("이 PC 신뢰"),DialogResult=DialogResult.OK,Enabled=false,AutoSize=true};
+            var cancel=new SoftButton{Text=UiLocalization.Text("취소"),DialogResult=DialogResult.Cancel,AutoSize=true};row.Controls.Add(ok);row.Controls.Add(cancel);flow.Controls.Add(row);
             check.CheckedChanged+=(s,e)=>ok.Enabled=check.Checked;Controls.Add(flow);AcceptButton=ok;CancelButton=cancel;UiLocalization.Attach(this);
         }
         // Role-independent transcript comparison. This is displayed to both humans; never auto-approved.

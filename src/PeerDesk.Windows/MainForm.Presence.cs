@@ -54,7 +54,7 @@ namespace PeerDesk.Windows
 
         private async Task RefreshPresenceAsync()
         {
-            if(!presenceInitialized||presenceBusy||shutdownBusy||shutdownComplete||IsDisposed||!registrationVerified||client==null) return;
+            if(IsRoomGuest||!presenceInitialized||presenceBusy||shutdownBusy||shutdownComplete||IsDisposed||!registrationVerified||client==null) return;
             var c=client;
             var token=c.Token;
             var deviceId=c.DeviceId;

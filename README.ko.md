@@ -1,10 +1,14 @@
-# RemoteBridge — 리모트브리지
+# AADesk — 에이에이데스크
 
-> **현재 시험판: [v0.1.0-preview.28](https://github.com/BC-0217/RemoteBridge/releases/tag/v0.1.0-preview.28).** 7개 언어·즉시 밝게/다크 전환·별도 설정창·부드러운 버튼과 입력 묶음 전송을 반영했습니다. [릴리즈 설명](docs/RELEASE_NOTES_v0.1.0-preview.28.md)을 확인하세요. **모든 끊김이 해결되었다는 뜻은 아니며 정식 안정판이 아닙니다.**
+AASystem의 원격제어 프로그램입니다. 기존 공개 시험판은 이전 이름인 `RemoteBridge.exe`를 사용합니다.
+
+> **현재 시험판: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [preview.28 이후 전체 변경 내역](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · 정식 안정판이 아닙니다.
+
+**공유방으로 연결:** 양쪽에서 `AADesk.exe` 실행 → 세 번째 탭 **공유방** → 한쪽은 방 이름·비밀번호(8~128자)를 입력해 만들고 다른 쪽은 같은 정보로 참가합니다. 참가자를 선택해 화면 보기 또는 제어를 요청하세요. 방 입장은 제어 승인이 아닙니다. 게스트 접속은 지원 서버에서만 가능합니다. **☰ → 프로그램 정보**에서 버전을 확인하세요.
 
 **내 서버를 이용해 나와 지인의 Windows PC를 연결하는 원격 프로그램입니다.**
 
-[다운로드](https://github.com/BC-0217/RemoteBridge/releases) · [English](README.md) · [서버 설치·설정](docs/SERVER_SETUP.md) · [검증·알려진 문제](docs/VERIFICATION.md)
+[다운로드](https://github.com/BC-0217/AADesk/releases) · [English](README.md) · [서버 설치·설정](docs/SERVER_SETUP.md) · [검증·알려진 문제](docs/VERIFICATION.md)
 
 > **초기 시험판입니다.** 허락받은 PC에서만 사용하세요. 기본 암호화 모드는 양쪽 새 클라이언트와 호환 v2 서버가 필요합니다. 처음 연결할 때 상대 PC의 확인 코드를 직접 비교하세요. 사용자가 명시적으로 선택하는 구형 호환 모드에서는 서버가 화면·입력을 읽을 수 있습니다. 선택형 화면 직결·명시적 텍스트/파일 전송·서명 업데이트 검증의 사용법과 한계는 [기능 안내](docs/PHASE27_FEATURES.md)를 확인하세요. 이번 릴리즈에서는 운영 서버를 변경하지 않았습니다.
 
@@ -22,7 +26,7 @@
 
 ## 지인으로 참가하기
 
-1. 릴리즈에서 **RemoteBridge.exe**를 받습니다. .NET Framework4.8이 설치돼 있어야 합니다.
+1. 릴리즈에서 **AADesk.exe**를 받습니다. .NET Framework4.8이 설치돼 있어야 합니다.
 2. 서버 주인에게 **서버 ID와 서버 PW**를 받습니다.
 3. **☰ → 설정 → 서버 설정 → 서버 참가**에 입력합니다.
 4. 참가 후 홈에 **내 ID / 임시 PW**가 나타납니다. 각 PC는 서버에 등록돼 있어야 합니다.

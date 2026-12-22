@@ -40,10 +40,10 @@ internal static class MediaChecks {
     while(timer.ElapsedMilliseconds<10000){changed=await Frame(wire,session.SessionId,f.Sequence);if(ColorMatches(changed.Jpeg,Color.LimeGreen))break;await Task.Delay(60);}
     check(changed!=null&&ColorMatches(changed.Jpeg,Color.LimeGreen),"AWS returned JPEG reflects real click-driven paint change");
     File.WriteAllBytes(Path.Combine(output,"aws-owned-media-after.jpg"),changed.Jpeg);
-    using(var viewer=new ViewerForm(initiator,session.SessionId)){viewer.Show();await Until(()=>viewer.FrameCount>0,"Actual RemoteBridge viewer receives AWS frame");check(viewer.Text.StartsWith("RemoteBridge",StringComparison.Ordinal)&&viewer.Display.Image!=null,"Actual branded RemoteBridge viewer displays AWS-relayed frame");using(var image=new Bitmap(viewer.Width,viewer.Height)){viewer.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));image.Save(Path.Combine(output,"remotebridge-viewer.png"),System.Drawing.Imaging.ImageFormat.Png);}
+    using(var viewer=new ViewerForm(initiator,session.SessionId)){viewer.Show();await Until(()=>viewer.FrameCount>0,"Actual AADesk viewer receives AWS frame");check(viewer.Text.StartsWith("AADesk",StringComparison.Ordinal)&&viewer.Display.Image!=null,"Actual branded AADesk viewer displays AWS-relayed frame");using(var image=new Bitmap(viewer.Width,viewer.Height)){viewer.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));image.Save(Path.Combine(output,"remotebridge-viewer.png"),System.Drawing.Imaging.ImageFormat.Png);}
     await sharing.StopAsync();check(!sharing.IsRunning,"AWS local sharing stop stops native worker");
     check((await Task.Run(()=>initiator.Revoke(session.SessionId))).Status=="Revoked","AWS guest session revoke succeeds");
-    bool denied=false;try{await wire.GetFrameAsync(session.SessionId);}catch{denied=true;}check(denied,"AWS revoked session cannot read further frames");await viewer.CloseSessionAsync();viewer.Close();await Until(()=>viewer.IsDisposed,"RemoteBridge viewer closes");}
+    bool denied=false;try{await wire.GetFrameAsync(session.SessionId);}catch{denied=true;}check(denied,"AWS revoked session cannot read further frames");await viewer.CloseSessionAsync();viewer.Close();await Until(()=>viewer.IsDisposed,"AADesk viewer closes");}
    }
    form.Close();
   }

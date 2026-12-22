@@ -58,7 +58,7 @@ namespace PeerDesk.Windows
                 try {
                     mutex=new Mutex(false,mutexName);
                     try { owned=mutex.WaitOne(0); } catch(AbandonedMutexException) { owned=true; } // previous owner died; we own it now
-                    if(!owned)throw new InvalidOperationException("another RemoteBridge instance owns stateful remote input in this Windows session");
+                    if(!owned)throw new InvalidOperationException("another AADesk or RemoteBridge instance owns stateful remote input in this Windows session");
                 } catch(Exception ex) { failure=ex.Message; fail(ex); ready.Set(); return; }
                 ready.Set();
                 while(true) {
@@ -172,6 +172,12 @@ namespace PeerDesk.Windows
         internal void ReleaseAllOnThread() { ReleaseHeldOnThread(); }
         internal bool HasHeldOnThread { get { return heldKeys.Count+heldButtons.Count>0; } }
         private void OnClaim() { if(heldKeys.Count+heldButtons.Count==0)lastHeartbeatMs=clock.ElapsedMilliseconds; }
+        // SendInput absolute coordinates use 65536 buckets over the entire virtual desktop.
+        internal static int PixelCenter(int position,int length){
+            if(length<=0)throw new ArgumentOutOfRangeException("length");
+            position=Math.Max(0,Math.Min(length-1,position));
+            return (int)(((long)position*65536+32768)/length);
+        }
         internal static bool IsMouseVk(int vk) { return vk==1||vk==2||vk==4||vk==5||vk==6; }
         private static int ButtonVk(int b) { return b==0?0x01:b==1?0x02:0x04; }
 
@@ -308,7 +314,7 @@ namespace PeerDesk.Windows
         }
         private static INPUT Mouse(int x,int y,uint flags,uint data)
         {
-            Rectangle v=SystemInformation.VirtualScreen; int dx=(int)((long)(x-v.Left)*65535/Math.Max(1,v.Width-1)),dy=(int)((long)(y-v.Top)*65535/Math.Max(1,v.Height-1));
+            Rectangle v=SystemInformation.VirtualScreen; int dx=InputSafety.PixelCenter(x-v.Left,v.Width),dy=InputSafety.PixelCenter(y-v.Top,v.Height);
             return new INPUT{type=INPUT_MOUSE,U=new UNION{mi=new MOUSEINPUT{dx=dx,dy=dy,mouseData=data,dwFlags=flags}}};
         }
         private bool One(INPUT i)

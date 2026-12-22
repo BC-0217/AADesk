@@ -1,8 +1,11 @@
 # Security and responsible use
 
-RemoteBridge is an **early experimental preview**, not a hardened remote-access service.
+AADesk (formerly RemoteBridge) is an **early experimental preview**, not a hardened remote-access service.
 
 ## Important boundaries
+
+- Room passwords admit participants, not control. Check peer identity and requested mode. Leave to invalidate membership; stop an active session explicitly when changing permissions. Guest tokens are not device credentials. Only enable public guest access on a server you intend to operate for that purpose.
+- An authorized foreground viewer can redirect shell shortcuts. Switch focus or close the viewer to return local input. No secure desktop control. The signed-update workflow is separate from manually downloading a GitHub preview.
 
 - Use only on computers you own or have explicit authorization to control.
 - The default-visible automatic-access setting permits someone who knows a valid PC temporary/fixed PW to view the screen and control input without a dialog while the app is running.

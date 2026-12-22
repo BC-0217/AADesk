@@ -1,21 +1,28 @@
 using System;
 using System.Drawing;
+using System.Linq;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace PeerDesk.Windows
 {
-    internal sealed class ViewerForm : Form
+    internal sealed partial class ViewerForm : Form
     {
         private readonly ControlPlaneClient client;
         private readonly string sessionId;
         private readonly MediaWire wire;
         private readonly PictureBox picture=new PictureBox();
-        private readonly Label state=new Label();
+        private sealed class FpsFooter:Label {
+            internal FpsFooter(){
+                DoubleBuffered=true;AutoSize=false;UseMnemonic=false;TextAlign=ContentAlignment.MiddleCenter;
+                Name="ViewerFps";Padding=new Padding(6,2,6,2);
+            }
+        }
+        private readonly Label state=new FpsFooter();
         private readonly Panel imageViewport=new Panel { Dock=DockStyle.Fill };
-        private readonly ComboBox zoomChoice=new ComboBox{Name="ViewerZoom",DropDownStyle=ComboBoxStyle.DropDownList,Width=105};
-        private readonly Label diagnostics=new Label{Name="ViewerDiagnostics",AutoSize=true,Padding=new Padding(6,8,0,0)};
+        private readonly ComboBox zoomChoice=new ComboBox{Name="ViewerZoom",DropDownStyle=ComboBoxStyle.DropDownList,Width=150};
         private bool fullScreen;private FormBorderStyle previousBorder;private FormWindowState previousWindowState;
         private readonly System.Windows.Forms.Timer pollTimer=new System.Windows.Forms.Timer();
         private CancellationTokenSource stop=new CancellationTokenSource();
@@ -41,6 +48,31 @@ namespace PeerDesk.Windows
         private bool Stateful { get { return statefulVersion==1; } }
         // Rolling FPS over unique (generation,sequence) frames actually rendered, not GET count.
         private const int FpsWindowMs=2000;
+        private long nextStats,fpsStart;
+        private bool showingFps;
+        internal static string FpsCaption(int samples,long elapsed){
+            int span=(int)Math.Max(1000L,Math.Min((long)FpsWindowMs,elapsed));
+            return ((samples*1000L+span/2)/span).ToString()+" FPS";
+        }
+        private void RefreshFps(){
+            long now=fpsClock.ElapsedMilliseconds;
+            if(!showingFps||now<nextStats||remoteEnded||inputFailed||peerFailed)return;
+            nextStats=now+1000;
+            while(uniqueFrameTicks.Count>0&&now-uniqueFrameTicks.Peek()>=FpsWindowMs)uniqueFrameTicks.Dequeue();
+            string caption=FpsCaption(uniqueFrameTicks.Count,now-fpsStart);
+            if(state.Text!=caption)state.Text=caption;
+        }
+        private readonly ScreenSamples displaySamples=new ScreenSamples();
+        private void LogDisplayWindow(){
+            if(!displaySamples.Due)return;
+            var r=ImageRect();
+            int w=picture.Image==null?0:picture.Image.Width,h=picture.Image==null?0:picture.Image.Height;
+            displaySamples.Flush(true,diagCorrelation,DiagValue.Of(DiagKey.Direct,wire.Secure!=null&&wire.Secure.HasDirectScreen),
+                DiagValue.Of(DiagKey.Width,w),DiagValue.Of(DiagKey.Height,h),
+                DiagValue.Of(DiagKey.DisplayWidth,r.Width),DiagValue.Of(DiagKey.DisplayHeight,r.Height),
+                DiagValue.Of(DiagKey.ScalePermille,w==0?0:r.Width*1000/w),DiagValue.Of(DiagKey.ZoomIndex,zoomChoice.SelectedIndex),
+                DiagValue.Of(DiagKey.FrameValid,frameValid));
+        }
         private readonly System.Collections.Generic.Queue<long> uniqueFrameTicks=new System.Collections.Generic.Queue<long>();
         private readonly System.Diagnostics.Stopwatch fpsClock=System.Diagnostics.Stopwatch.StartNew();
         // The target may still be preparing its share right after Connected: 409 is tolerated only before the first valid
@@ -58,6 +90,7 @@ namespace PeerDesk.Windows
         internal string SessionId { get { return sessionId; } }
         internal long LastFrameSequence { get { return lastSequence; } }
         internal int FrameCount { get; private set; }
+        internal event Action FirstDisplay;
         internal PictureBox Display { get { return picture; } }
         // Diagnostics: correlation shared with the secure adapter; poll failures are rate-limited (first, then one per 5s).
         private readonly long diagCorrelation;private long diagPollFailures,diagLastPollLogMs=-1;private bool diagCloseLogged;
@@ -76,29 +109,46 @@ namespace PeerDesk.Windows
         {
             client=control;sessionId=id;wire=new MediaWire(client){Secure=secure};
             diagCorrelation=secure!=null?secure.DiagCorrelation:DiagnosticLog.NewCorrelation();
-            Text=UiLocalization.Text("RemoteBridge — 원격 화면 보기 — 입력은 유효 프레임 수신 후 활성");
+            Text=UiLocalization.Text("AADesk · 원격 화면 보기 (화면이 나타나면 입력 가능)");
             Width=900;Height=650;KeyPreview=true;
             picture.Dock=DockStyle.Fill;picture.SizeMode=PictureBoxSizeMode.Zoom;picture.BackColor=Color.Black;picture.TabStop=true;
             state.Dock=DockStyle.Bottom;state.Height=28;state.Text=UiLocalization.Text("프레임 대기 중");
             imageViewport.Controls.Add(picture);Controls.Add(imageViewport);Controls.Add(state);
-            var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=42,WrapContents=false,Padding=new Padding(4)};
+            var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=true,Padding=new Padding(4)};
             toolbar.Controls.Add(new Label{Text=UiLocalization.Text("보기 배율"),AutoSize=true,Padding=new Padding(0,8,2,0)});
             zoomChoice.Items.AddRange(new object[]{"창에 맞춤","100%","125%","150%","200%"});zoomChoice.SelectedIndex=0;toolbar.Controls.Add(zoomChoice);
             zoomChoice.SelectedIndexChanged+=(s,e)=>{ReleaseAllLocal();ApplyViewerZoom();};
-            var fullscreenButton=new Button{Name="ViewerFullScreen",Text=UiLocalization.Text("전체화면"),AutoSize=true};toolbar.Controls.Add(fullscreenButton);
+            var fullscreenButton=new SoftButton{Name="ViewerFullScreen",Text=UiLocalization.Text("전체화면"),AutoSize=true};toolbar.Controls.Add(fullscreenButton);
             fullscreenButton.Click+=(s,e)=>{ReleaseAllLocal();if(!fullScreen){previousBorder=FormBorderStyle;previousWindowState=WindowState;WindowState=FormWindowState.Normal;FormBorderStyle=FormBorderStyle.None;WindowState=FormWindowState.Maximized;fullScreen=true;fullscreenButton.Text=UiLocalization.Text("돌아오기");}else{WindowState=FormWindowState.Normal;FormBorderStyle=previousBorder;WindowState=previousWindowState;fullScreen=false;fullscreenButton.Text=UiLocalization.Text("전체화면");}};
-            var finish=new Button{Name="ViewerStop",Text=UiLocalization.Text("연결 종료"),AutoSize=true,ForeColor=Color.DarkRed};toolbar.Controls.Add(finish);finish.Click+=(s,e)=>Close();
-            var clipboardButton=new Button{Name="ViewerSendText",Text=UiLocalization.Text("텍스트 보내기"),AutoSize=true,Enabled=secure!=null&&(secure.Descriptor.PermissionBits&4)!=0};
-            var fileButton=new Button{Name="ViewerSendFile",Text=UiLocalization.Text("파일 보내기"),AutoSize=true,Enabled=secure!=null&&(secure.Descriptor.PermissionBits&8)!=0};
+            var finish=new SoftButton{Name="ViewerStop",Text=UiLocalization.Text("연결 종료"),AutoSize=true,ForeColor=Color.DarkRed};toolbar.Controls.Add(finish);finish.Click+=(s,e)=>Close();
+            var clipboardButton=new SoftButton{Name="ViewerSendText",Text=UiLocalization.Text("텍스트 보내기"),AutoSize=true,Enabled=secure!=null&&(secure.Descriptor.PermissionBits&4)!=0};
+            var fileButton=new SoftButton{Name="ViewerSendFile",Text=UiLocalization.Text("파일 보내기"),AutoSize=true,Enabled=secure!=null&&(secure.Descriptor.PermissionBits&8)!=0};
             clipboardButton.Click+=async (s,e)=>await RunFeatureAction(clipboardButton,()=>SendClipboardText);
             fileButton.Click+=async (s,e)=>await RunFeatureAction(fileButton,()=>SendSelectedFile);
+            var typing=new SoftButton{Name="ViewerUnicode",Text=UiLocalization.Text("한글·문자 입력"),AutoSize=true,Enabled=InputAllowed};
+            typing.Click+=(s,e)=>ComposeText();
+            toolbar.Controls.Add(typing);
             toolbar.Controls.Add(clipboardButton);toolbar.Controls.Add(fileButton);
-            toolbar.Controls.Add(diagnostics);Controls.Add(toolbar);
+            Controls.Add(toolbar);
+            Action fitFooter=()=>{
+                int width=Math.Max(100,ClientSize.Width-state.Padding.Horizontal-10);
+                int height=state.Text.EndsWith(" FPS",StringComparison.Ordinal)?0:
+                    TextRenderer.MeasureText(state.Text,state.Font,new Size(width,0),TextFormatFlags.WordBreak).Height;
+                int required=Math.Max(height,state.Font.Height+4)+state.Padding.Vertical+6;
+                if(state.Height!=required)state.Height=required;
+            };
+            state.TextChanged+=(s,e)=>fitFooter();
+            ClientSizeChanged+=(s,e)=>fitFooter();FontChanged+=(s,e)=>fitFooter();fitFooter();
             pollTimer.Interval=100;pollTimer.Tick+=async (s,e)=>await PollOnce();
-            Shown+=(s,e)=>{preparingWatch.Start();pollTimer.Start();DiagnosticLog.Event(DiagEvent.ViewerStart,diagCorrelation,DiagValue.Of(DiagKey.Secure,wire.Secure!=null),DiagValue.Of(DiagKey.BindInputs,InputAllowed));};
+            Shown+=(s,e)=>{preparingWatch.Start();pollTimer.Start();
+                frameSource=wire.Secure;
+                if(frameSource!=null){frameSource.FrameAvailable+=QueueFrame;QueueFrame();}
+                DiagnosticLog.Event(DiagEvent.ViewerStart,diagCorrelation,DiagValue.Of(DiagKey.Secure,wire.Secure!=null),DiagValue.Of(DiagKey.BindInputs,InputAllowed));};
             FormClosing+=OnClosing;
-            FormClosed+=(s,e)=>{pollTimer.Stop();heartbeatTimer.Stop();heartbeatTimer.Dispose();stop.Cancel();if(picture.Image!=null){picture.Image.Dispose();picture.Image=null;}stop.Dispose();};
+            FormClosed+=(s,e)=>{if(!polling)decoder.Dispose();displaySamples.Flush(true,diagCorrelation);if(frameSource!=null)frameSource.FrameAvailable-=QueueFrame;
+                pollTimer.Stop();pollTimer.Dispose();heartbeatTimer.Stop();heartbeatTimer.Dispose();stop.Cancel();if(picture.Image!=null){picture.Image.Dispose();picture.Image=null;}stop.Dispose();};
             heartbeatTimer.Interval=HeartbeatMs;heartbeatTimer.Tick+=(s,e)=>{
+                RefreshFps();
                 // Only while this controller is active and something is locally held; never restores a released hold.
                 if(Stateful&&frameValid&&!inputFailed&&ContainsFocus&&(heldKeys.Count+heldButtons.Count)>0)Enqueue(new InputCommand{Kind="holdHeartbeat"});
             };
@@ -123,12 +173,12 @@ namespace PeerDesk.Windows
                 Enqueue(new InputCommand{Kind="wheel",X=ScaleX(p,r),Y=ScaleY(p,r),WheelDelta=d});
             };
             picture.MouseCaptureChanged+=(s,e)=>{if(!picture.Capture&&heldButtons.Count>0)ReleaseAllLocal();};
-            Deactivate+=(s,e)=>ReleaseAllLocal();
-            KeyUp+=(s,e)=>{
-                if(!Stateful)return;
-                int vk=(int)e.KeyCode; e.Handled=true;
-                if(heldKeys.Remove(vk))Enqueue(new InputCommand{Kind="keyUp",KeyCode=vk});
-            };
+            Activated+=(s,e)=>SyncSystemKeys();
+            Deactivate+=(s,e)=>{DetachSystemKeys();ReleaseAllLocal();};
+            HandleDestroyed+=(s,e)=>DetachSystemKeys();
+            zoomChoice.DropDown+=(s,e)=>{DetachSystemKeys();ReleaseAllLocal();};
+            zoomChoice.DropDownClosed+=(s,e)=>SyncSystemKeys();
+
             KeyDown+=async (s,e)=>{
                 if(!frameValid||Stateful)return;
                 if(e.KeyCode==Keys.ControlKey||e.KeyCode==Keys.ShiftKey||e.KeyCode==Keys.Menu)return;
@@ -147,13 +197,61 @@ namespace PeerDesk.Windows
             catch(Exception ex){if(!IsDisposed)MessageBox.Show(this,ex.Message,UiLocalization.Text("요청 실패"),MessageBoxButtons.OK,MessageBoxIcon.Warning);}
             finally {if(!button.IsDisposed&&!stop.IsCancellationRequested)button.Enabled=true;}
         }
+        // Compose on the local IME. Never forward intermediate jamo, the confirmation
+        // key, or clipboard contents. Use the same authorized input queue as key taps.
+        private void ComposeText(){
+            if(!frameValid||!InputAllowed||inputFailed)return;
+            long epoch=generation;
+            ReleaseAllLocal();
+            using(var dialog=new Form{Text=UiLocalization.Text("한글·문자 입력"),StartPosition=FormStartPosition.CenterParent,
+                Font=Font,MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(Math.Max(430,Font.Height*21),Math.Max(110,Font.Height*6)),FormBorderStyle=FormBorderStyle.FixedDialog}){
+                var edit=new TextBox {MaxLength=16,ShortcutsEnabled=false,AllowDrop=false,ImeMode=ImeMode.On,ContextMenu=new ContextMenu()};
+                var send=new SoftButton{Text=UiLocalization.Text("입력하기"),AutoSize=true,DialogResult=DialogResult.OK};
+                var row=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,Padding=new Padding(10),WrapContents=false};
+                edit.Width=dialog.ClientSize.Width-32;row.Controls.Add(edit);row.Controls.Add(send);
+                dialog.Controls.Add(row);dialog.AcceptButton=send;UiTheme.Apply(dialog,BackColor.GetBrightness()<0.5);
+                if(dialog.ShowDialog(this)!=DialogResult.OK||!frameValid||inputFailed||epoch!=generation||stop.IsCancellationRequested)return;
+                var commands=ComposedInput(edit.Text);edit.Clear();
+                if(commands==null||pending.Count+commands.Length>MaxPendingSends){
+                    MessageBox.Show(this,UiLocalization.Text("한 번에 일반 문자 1~16자를 입력하세요. 대기 중이면 잠시 후 다시 시도하세요."));return;
+                }
+                foreach(var command in commands)if(!Enqueue(command))break;
+            }
+        }
+        internal static InputCommand[] ComposedInput(string value){
+            if(string.IsNullOrEmpty(value)||value.Length>16)return null;
+            var result=new InputCommand[value.Length];
+            for(int i=0;i<value.Length;i++){
+                if(char.IsControl(value[i])||char.IsSurrogate(value[i]))return null;
+                result[i]=new InputCommand{Kind="text",Text=value[i].ToString()};
+            }
+            return result;
+        }
+        internal static int PhysicalKey(int vk,long flags){
+            bool extended=(flags&0x1000000)!=0;
+            if(vk==0x10)return ((flags>>16)&255)==0x36?0xA1:0xA0;
+            if(vk==0x11)return extended?0xA3:0xA2;
+            if(vk==0x12)return extended?0xA5:0xA4;
+            return vk;
+        }
+        protected override bool ProcessKeyEventArgs(ref Message m){
+            if(Stateful&&(m.Msg==0x101||m.Msg==0x105)){
+                int key=PhysicalKey((int)m.WParam,m.LParam.ToInt64());
+                if(heldKeys.Remove(key))Enqueue(new InputCommand{Kind="keyUp",KeyCode=key});
+                return true;
+            }
+            return base.ProcessKeyEventArgs(ref m);
+        }
         // Stateful: every VK down (Ctrl/Shift/Alt, Tab, arrows, ...) is consumed here so dialog navigation and KeyPress (WM_CHAR)
-        // never duplicate it. OS-reserved sequences (Ctrl+Alt+Del, Alt+Tab, Win+L, UAC secure desktop) are not hooked.
+        // never duplicate it. Shell shortcuts have a separate foreground-only route.
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
         {
             const int WM_KEYDOWN=0x0100,WM_SYSKEYDOWN=0x0104;
             if(Stateful&&frameValid&&!inputFailed&&(msg.Msg==WM_KEYDOWN||msg.Msg==WM_SYSKEYDOWN)) {
-                int vk=(int)(keyData&Keys.KeyCode);
+                int vk=PhysicalKey((int)(keyData&Keys.KeyCode),msg.LParam.ToInt64());
+                // Without an active shell-key route keep Win local, never fire it on both machines.
+                if(vk==0x5B||vk==0x5C)return base.ProcessCmdKey(ref msg,keyData);
+                if(vk==0xE5||vk==0xE7)return true; // IME process/packet are not physical keys
                 if(vk>=1&&vk<=254&&!InputSafety.IsMouseVk(vk)) {
                     // Auto-repeat re-sends keyDown (target keeps a single held entry).
                     if(Enqueue(new InputCommand{Kind="keyDown",KeyCode=vk}))heldKeys.Add(vk);
@@ -183,7 +281,7 @@ namespace PeerDesk.Windows
         }
         private async Task CloseSessionCore()
         {
-            pollTimer.Stop(); stop.Cancel();
+            DetachSystemKeys();pollTimer.Stop(); stop.Cancel();
             try { await client.RevokeAsync(sessionId,CancellationToken.None); } catch { }
         }
         private async void OnClosing(object sender,FormClosingEventArgs e)
@@ -198,6 +296,45 @@ namespace PeerDesk.Windows
             closingFinished=true;
             if(!closingCloseQueued&&!IsDisposed&&IsHandleCreated){closingCloseQueued=true;BeginInvoke(new Action(Close));}
         }
+        private SecureSessionAdapter frameSource;
+        private int framePosted;
+        private bool framePending;
+        private readonly VideoCodec decoder=new VideoCodec(false);
+        private long decodedVideo;
+        private bool videoFailed;
+        private Bitmap DecodeDisplay(FramePacket f){
+            if(!f.Video){decodedVideo=0;decoder.Reset();return DecodeFrame(f);}
+            if(videoFailed)return null;
+            if(f.VideoStart)decoder.Reset();
+            else if(decodedVideo==0||decodedVideo+1!=f.Sequence)return null;
+            var image=decoder.Decode(f.Jpeg,f.Width,f.Height);
+            if(image!=null)decodedVideo=f.Sequence;
+            return image;
+        }
+        // Coalesce UI wakeups; the secure adapter retains a bounded reference window for video.
+        private void QueueFrame()
+        {
+            if(Interlocked.Exchange(ref framePosted,1)!=0)return;
+            try { BeginInvoke(new Action(OnFrameAvailable)); }
+            catch(InvalidOperationException){Interlocked.Exchange(ref framePosted,0);} // handle closing
+        }
+        private async void OnFrameAvailable()
+        {
+            Interlocked.Exchange(ref framePosted,0);
+            if(IsDisposed||!pollTimer.Enabled||stop.IsCancellationRequested)return;
+            if(polling){framePending=true;return;}
+            await PollOnce();
+        }
+        private static Bitmap DecodeFrame(FramePacket f)
+        {
+            if(f.Lossless)return StillFrameEncoder.Decode(f);
+            using(var ms=new System.IO.MemoryStream(f.Jpeg,false))
+            using(var src=Image.FromStream(ms,false,true))
+            {
+                if(src.Width!=f.Width||src.Height!=f.Height)throw new InvalidOperationException("decoded JPEG size mismatch");
+                return new Bitmap(src);
+            }
+        }
         private async Task PollOnce()
         {
             if(polling||remoteEnded||stop.IsCancellationRequested)return;polling=true;
@@ -206,8 +343,19 @@ namespace PeerDesk.Windows
                 FramePacket f=await wire.GetFrameForDisplayAsync(sessionId,stop.Token,firstFrameReceived?generation:0,firstFrameReceived?lastSequence:0);
                 double frameRtt=networkWatch.Elapsed.TotalMilliseconds;
                 if(stop.IsCancellationRequested||IsDisposed)return;
-                if(f==null){ReleaseAllLocal();frameValid=false;state.Text=UiLocalization.Text("화면 공유가 중지되었습니다.");return;}
-                if(f.IsDuplicate&&firstFrameReceived&&f.Generation==generation&&f.Sequence==lastSequence)return; // already shown; structure validated
+                if(f==null){showingFps=false;ReleaseAllLocal();frameValid=false;state.Text=UiLocalization.Text("화면 공유가 중지되었습니다.");return;}
+                if(f.IsDuplicate&&firstFrameReceived&&f.Generation==generation&&f.Sequence==lastSequence){displaySamples.Duplicates++;LogDisplayWindow();return;} // already shown; structure validated
+                // Keep the old image and its input mapping together until decode completes.
+                var decodeWatch=System.Diagnostics.Stopwatch.StartNew();
+                if(f.MoreVideo)framePending=true;
+                var next=await Task.Run(()=>DecodeDisplay(f),stop.Token);
+                if(next==null){
+                    framePending=false;ReleaseAllLocal();frameValid=false;
+                    if(!videoFailed){videoFailed=true;decoder.Reset();wire.Secure.StopVideo();}
+                    return;
+                }
+                if(stop.IsCancellationRequested||IsDisposed||remoteEnded){next.Dispose();return;}
+                if(frameSource!=null&&!frameSource.Ready){next.Dispose();throw new InvalidOperationException("Secure session ended during decode.");}
                 if(generation!=0&&generation!=f.Generation) {
                     frameValid=false; pending.Clear(); heldKeys.Clear(); heldButtons.Clear();
                     if(picture.Capture)picture.Capture=false;
@@ -220,25 +368,21 @@ namespace PeerDesk.Windows
                     statefulVersion=f.StatefulInputVersion;
                 }
                 pollTimer.Interval=f.MediaOptimizationVersion==1?MediaWire.OptimizedFrameIntervalMs:100;
-                var decodeWatch=System.Diagnostics.Stopwatch.StartNew();
-                using(var ms=new System.IO.MemoryStream(f.Jpeg,false))
-                using(var src=Image.FromStream(ms,false,true))
-                {
-                    if(src.Width!=f.Width||src.Height!=f.Height)throw new InvalidOperationException("decoded JPEG size mismatch");
-                    var next=new Bitmap(src);
-                    var old=picture.Image;picture.Image=next;if(old!=null)old.Dispose();
-                }
-                double decodeMs=decodeWatch.Elapsed.TotalMilliseconds;ApplyViewerZoom();
-                UiLocalization.BindFormat(diagnostics,wire.Secure!=null&&wire.Secure.HasDirectScreen?"화면 직결·입력 중계 · 프레임 요청 {0}ms · 표시 처리 {1}ms · {2}KiB":"중계 · 프레임 요청 {0}ms · 표시 처리 {1}ms · {2}KiB",
-                    frameRtt.ToString("0"),decodeMs.ToString("0"),(f.Jpeg.Length/1024.0).ToString("0.0"));
+                var old=picture.Image;
+                bool sizeChanged=old==null||old.Size!=next.Size;
+                picture.Image=next;if(old!=null)old.Dispose();
+                double decodeMs=decodeWatch.Elapsed.TotalMilliseconds;
+                if(sizeChanged)ApplyViewerZoom();
+                displaySamples.Record(f.Sequence,f.Jpeg.Length,f.Lossless,sizeChanged,decodeMs:(long)Math.Round(decodeMs));
+                LogDisplayWindow();
                 frameValid=!inputFailed&&!peerFailed&&InputAllowed;firstFrameReceived=true;lastSequence=f.Sequence;FrameCount++;
+                if(FrameCount==1)FirstDisplay?.Invoke();
                 if(FrameCount==1)DiagnosticLog.Event(DiagEvent.ViewerFirstFrame,diagCorrelation,DiagValue.Of(DiagKey.ElapsedMs,preparingWatch.ElapsedMilliseconds),DiagValue.Of(DiagKey.ResponseMs,(long)frameRtt),
                     DiagValue.Of(DiagKey.Stateful,f.StatefulInputVersion==1),DiagValue.Of(DiagKey.Optimized,f.MediaOptimizationVersion==1),DiagValue.Of(DiagKey.Direct,wire.Secure!=null&&wire.Secure.HasDirectScreen));
-                long now=fpsClock.ElapsedMilliseconds; uniqueFrameTicks.Enqueue(now);
-                while(uniqueFrameTicks.Count>0&&now-uniqueFrameTicks.Peek()>FpsWindowMs)uniqueFrameTicks.Dequeue();
-                double fps=uniqueFrameTicks.Count*1000.0/FpsWindowMs;
-                if(!inputFailed&&!peerFailed)UiLocalization.BindFormat(state,!InputAllowed?"공유 중 — generation {0} / frame {1} · {2} fps · 화면만 보기":Stateful?"공유 중 — generation {0} / frame {1} · {2} fps · 미디어 입력(누름/뗌 상태 전송)":"공유 중 — generation {0} / frame {1} · {2} fps · 미디어 입력(개별 키/문자 전송)",
-                    generation,lastSequence,fps.ToString("0.0"));
+                long now=fpsClock.ElapsedMilliseconds;
+                uniqueFrameTicks.Enqueue(now);
+                while(uniqueFrameTicks.Count>0&&now-uniqueFrameTicks.Peek()>=FpsWindowMs)uniqueFrameTicks.Dequeue();
+                if(!showingFps){showingFps=true;fpsStart=now;nextStats=now;RefreshFps();}
             } catch(OperationCanceledException) { }
               catch(MediaHttpException ex) when(ex.StatusCode==409&&ex.EndReason!=null) { FinishRemoteEnd(ex.EndReason); }
               catch(MediaHttpException ex) when(ex.StatusCode==409&&!firstFrameReceived)
@@ -247,10 +391,14 @@ namespace PeerDesk.Windows
                   if(preparingWatch.ElapsedMilliseconds<PreparingGraceMs){state.Text=UiLocalization.Text("상대가 화면 공유를 준비하는 중입니다…");}
                   else{DiagPollFailure(ex,true);pollTimer.Stop();UiLocalization.BindFormat(state,"화면 공유가 시작되지 않았습니다 (승인/공유 필요): {0}",ex.Message);}
               }
-              catch(Exception ex){DiagPollFailure(ex,false);ReleaseAllLocal();frameValid=false;UiLocalization.BindFormat(state,"프레임 오류: {0}",ex.Message);
+              catch(Exception ex){showingFps=false;DiagPollFailure(ex,false);ReleaseAllLocal();frameValid=false;UiLocalization.BindFormat(state,"프레임 오류: {0}",ex.Message);
                   if(!networkReported&&!stop.IsCancellationRequested&&wire.Secure!=null&&MainForm.IsRecoverableNetworkFailure(wire.Secure.Failure)){networkReported=true;pollTimer.Stop();var notify=NetworkInterrupted;if(notify!=null)notify();}
               }
-            finally { polling=false; if(!IsDisposed)ShowPeerFailure(PeerFailure); }
+            finally {
+                polling=false;if(stop.IsCancellationRequested)decoder.Dispose();
+                if(!IsDisposed){ShowPeerFailure(PeerFailure);SyncSystemKeys();}
+                if(framePending){framePending=false;if(!IsDisposed&&pollTimer.Enabled&&!stop.IsCancellationRequested)QueueFrame();}
+            }
         }
         // Fixed typed reason received from the peer (never free text). A local first failure keeps priority and the received
         // reason is never re-notified to the peer; polling continues so a later remote end is still observed.
@@ -292,8 +440,8 @@ namespace PeerDesk.Windows
             if(clamp)p=new Point(Math.Max(r.Left,Math.Min(r.Right-1,p.X)),Math.Max(r.Top,Math.Min(r.Bottom-1,p.Y)));
             return Enqueue(new InputCommand{Kind=kind,X=ScaleX(p,r),Y=ScaleY(p,r),Button=button});
         }
-        private static int ScaleX(Point p,Rectangle r) { return (int)((long)(p.X-r.Left)*65535/Math.Max(1,r.Width-1)); }
-        private static int ScaleY(Point p,Rectangle r) { return (int)((long)(p.Y-r.Top)*65535/Math.Max(1,r.Height-1)); }
+        internal static int ScaleX(Point p,Rectangle r) { return (int)(((long)(p.X-r.Left)*65535+(r.Width-1)/2)/Math.Max(1,r.Width-1)); }
+        internal static int ScaleY(Point p,Rectangle r) { return (int)(((long)(p.Y-r.Top)*65535+(r.Height-1)/2)/Math.Max(1,r.Height-1)); }
         private Task SendKey(int key) { Enqueue(new InputCommand{Kind="key",KeyCode=key}); return Task.CompletedTask; }
         private Task SendText(char ch) { Enqueue(new InputCommand{Kind="text",Text=ch.ToString()}); return Task.CompletedTask; }
         // UI thread only. Sequence is assigned at enqueue. Returns false when nothing was queued.
@@ -308,7 +456,10 @@ namespace PeerDesk.Windows
             if(pending.Count>=MaxPendingSends) { FailInput(UiLocalization.Format("입력 대기열 초과({0})",MaxPendingSends),DiagViewerInputFailure.QueueOverflow,null); return false; }
             c.Generation=generation; c.Sequence=++sequence;
             pending.Add(new PendingInput{Command=c,EnqueuedMs=queueClock.ElapsedMilliseconds});
-            if(!pumping)Pump();
+            if(!pumping){
+                if(inShellCallback){pumping=true;BeginInvoke(new Action(Pump));}
+                else Pump();
+            }
             return true;
         }
         private async void Pump()
@@ -391,7 +542,7 @@ namespace PeerDesk.Windows
             if(remoteEnded)return;
             var peer=PeerFailure; // read before the normal reason mapping: a fixed peer failure is never shown as a normal end
             bool priorInputFailure=inputFailed;
-            remoteEnded=true; EndReason=priorInputFailure||peer!=PeerInputFailureReason.None?"error-stopped":reason; frameValid=false;
+            DetachSystemKeys();remoteEnded=true; EndReason=priorInputFailure||peer!=PeerInputFailureReason.None?"error-stopped":reason; frameValid=false;
             DiagnosticLog.Event(DiagEvent.ViewerClose,diagCorrelation,DiagValue.Of(DiagKey.Close,DiagViewerClose.RemoteEnd),DiagValue.Of(DiagKey.EndReason,DiagnosticLog.NormalizeEndReason(reason)),
                 DiagValue.Of(DiagKey.HadError,priorInputFailure),DiagValue.Of(DiagKey.Count,(long)FrameCount));
             pending.Clear(); heldKeys.Clear(); heldButtons.Clear();
@@ -399,7 +550,7 @@ namespace PeerDesk.Windows
             pollTimer.Stop(); heartbeatTimer.Stop(); stop.Cancel();
             if(priorInputFailure)return; // a later revoke acknowledgment must not hide our earlier real input failure
             if(peer!=PeerInputFailureReason.None) { ShowPeerFailure(peer); return; }
-            state.Text=UiLocalization.Text(reason=="user-stopped"?"상대 PC에서 화면 공유를 정상 종료했습니다.":
+            state.Text=UiLocalization.Text(reason=="user-stopped"?"상대방이 화면 공유를 끝냈습니다.":
                 reason=="session-ended"?"연결이 종료되었습니다.":
                 reason=="expired"?"원격 연결이 만료되어 종료되었습니다.":
                 "상대 PC의 화면 공유가 오류로 중단되었습니다.");
@@ -408,7 +559,7 @@ namespace PeerDesk.Windows
         // reason is already localized; ageMs is the original queue age (numeric only) for QueueAge, otherwise -1.
         private void FailInput(string reason,DiagViewerInputFailure kind,Exception error,long ageMs=-1)
         {
-            if(inputFailed)return; inputFailed=true; frameValid=false;
+            if(inputFailed)return; inputFailed=true; frameValid=false;DetachSystemKeys();
             if(error==null)DiagnosticLog.Event(DiagEvent.ViewerInputFailure,diagCorrelation,DiagValue.Of(DiagKey.Reason,kind),DiagValue.Of(DiagKey.Count,(long)pending.Count),DiagValue.Of(DiagKey.AgeMs,ageMs));
             else DiagnosticLog.Failure(DiagEvent.ViewerInputFailure,diagCorrelation,error,DiagValue.Of(DiagKey.Reason,kind),DiagValue.Of(DiagKey.Count,(long)pending.Count),DiagValue.Of(DiagKey.AgeMs,ageMs));
             pending.Clear(); heldKeys.Clear(); heldButtons.Clear();

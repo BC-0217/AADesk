@@ -41,6 +41,7 @@ public static class OpaqueSessionRelay
         public required int PermissionBits, PermissionRevision, GeometryVersion;
         // Derived from the actual session Media at configure time, never from the configure body.
         public required int CaptureLeaseVersion;
+        public bool SecureCadenceV1;
         public readonly Dictionary<string, Queue<Packet>> Queues = new(StringComparer.Ordinal);
         public readonly Dictionary<string, int> Readers = new(StringComparer.Ordinal);
         public int QueuedBytes;
@@ -85,7 +86,13 @@ public static class OpaqueSessionRelay
         }
         bool Participant(Descriptor d, string device) => device == d.Initiator || device == d.Target;
         // Capture fields appear only when the share negotiated captureLeaseVersion 1; legacy shape otherwise.
-        object View(Descriptor d) => d.CaptureLeaseVersion == MediaState.CaptureLeaseVersion1
+        object View(Descriptor d) => d.SecureCadenceV1
+            ? new { sessionId=d.SessionId, initiatorDeviceId=d.Initiator, targetDeviceId=d.Target,
+                transportEpoch=d.Epoch, sharingGeneration=d.Generation, permissionBits=d.PermissionBits,
+                permissionRevision=d.PermissionRevision, geometryVersion=d.GeometryVersion,
+                captureLeaseVersion=MediaState.CaptureLeaseVersion1, captureLeaseMs=MediaState.CaptureLeaseMs,
+                minFrameIntervalMs=MediaState.DirectCadenceMs, transportKeepaliveVersion=TransportKeepaliveVersion1, screenCadenceVersion=1 }
+            : d.CaptureLeaseVersion == MediaState.CaptureLeaseVersion1
             ? new { sessionId = d.SessionId, initiatorDeviceId = d.Initiator, targetDeviceId = d.Target,
                 transportEpoch = d.Epoch, sharingGeneration = d.Generation, permissionBits = d.PermissionBits,
                 permissionRevision = d.PermissionRevision, geometryVersion = d.GeometryVersion,
@@ -128,13 +135,14 @@ public static class OpaqueSessionRelay
                     Prune();
                     var s = findSession(sid);
                     if (!deviceExists(device) || s is null || s.TargetDeviceId != device || !ValidSession(s, sid, s.Media.Generation)) return Results.StatusCode(403);
+                    if (s.RoomMode!=null && (s.Media.CaptureLeaseVersion!=1 || (bits & ~(s.RoomMode=="view"?1:3))!=0))return Results.StatusCode(403);
                     if (!descriptors.ContainsKey(sid) && descriptors.Count >= Math.Min(Math.Max(1, maxSessions), MaxDescriptors)) return Results.StatusCode(429);
                     if (descriptors.Remove(sid, out var old))
                     { globalQueuedBytes -= old.QueuedBytes; old.QueuedBytes = 0; old.Queues.Clear(); old.Invalid = true; old.Signal(); }
                     var d = new Descriptor { SessionId = sid, Initiator = s.InitiatorDeviceId, Target = s.TargetDeviceId,
                         Epoch = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
                         Generation = s.Media.Generation, PermissionBits = bits, PermissionRevision = rev, GeometryVersion = geo,
-                        CaptureLeaseVersion = s.Media.CaptureLeaseVersion };
+                        CaptureLeaseVersion = s.Media.CaptureLeaseVersion, SecureCadenceV1=s.SecureCadenceV1 && s.Media.CaptureLeaseVersion==1 };
                     descriptors[sid] = d;
                     return Results.Json(View(d));
                 }

@@ -1,6 +1,6 @@
-# RemoteBridge Windows client
+# AADesk Windows client
 
-The product is **RemoteBridge**; `PeerDesk.Windows` is the compatible internal project name.
+The product is **AADesk**; `PeerDesk.Windows` is the compatible internal project name.
 
 See the maintained [root README](../../README.md), [한국어 안내](../../README.ko.md), [server setup](../../docs/SERVER_SETUP.md), [architecture](../../ARCHITECTURE.md), and [verification/known issues](../../docs/VERIFICATION.md).
 

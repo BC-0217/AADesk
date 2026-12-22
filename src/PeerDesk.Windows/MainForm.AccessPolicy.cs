@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 namespace PeerDesk.Windows {
 internal sealed partial class MainForm {
- private readonly CheckBox passwordAutoAccess=new CheckBox{Name="PasswordAutoAccess",Text=UiLocalization.Text("PW가 맞으면 승인 없이 화면·입력 공유 허용"),AutoSize=true,Checked=true};
+ private readonly CheckBox passwordAutoAccess=new CheckBox{Name="PasswordAutoAccess",Text=UiLocalization.Text("비밀번호가 맞으면 승인 없이 화면 보기·제어 허용"),AutoSize=true,Checked=true};
  private readonly TextBox fixedPasswordBox=new TextBox{Name="FixedPassword",UseSystemPasswordChar=true,MaxLength=128,Width=260};
  private readonly Label fixedPasswordState=new Label{Name="FixedPasswordState",Text=UiLocalization.Text("서버 확인 전"),AutoSize=true};
  private readonly Label accessPolicyState=new Label{Name="AccessPolicyState",AutoSize=true,MaximumSize=new Size(620,0)};
@@ -20,7 +20,7 @@ internal sealed partial class MainForm {
   changingAccessPolicy=true;passwordAutoAccess.Checked=storedSettings==null||storedSettings.PasswordAutoAccess;changingAccessPolicy=false;
   var page=new TabPage(UiLocalization.Text("PC 접근 설정")){Name="AccessPolicyPage"};
   var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};
-  flow.Controls.Add(new Label{Text=UiLocalization.Text("이 PC에 연결할 때 쓰는 고정 비밀번호"),AutoSize=true,Font=new Font(Font,FontStyle.Bold)});
+  flow.Controls.Add(new Label{Text=UiLocalization.Text("이 PC의 고정 비밀번호"),AutoSize=true,Font=new Font(Font,FontStyle.Bold)});
   flow.Controls.Add(new Label{Text=UiLocalization.Text("서버 참가 PW와 다릅니다. 임시 PW 또는 고정 PW 중 하나가 맞으면 연결할 수 있습니다.\r\n고정 PW는 8~128자이며 서버에는 검증값만 저장합니다. 원문은 이 PC에 저장하지 않습니다."),AutoSize=true,MaximumSize=new Size(620,0)});
   flow.Controls.Add(fixedPasswordBox);
   var row=new FlowLayoutPanel{AutoSize=true,WrapContents=true};
@@ -29,7 +29,7 @@ internal sealed partial class MainForm {
   refreshFixedButton=Button(UiLocalization.Text("설정 상태 확인"),()=>RefreshFixedPassword());refreshFixedButton.Name="RefreshFixedPassword";
   row.Controls.Add(setFixedButton);row.Controls.Add(clearFixedButton);row.Controls.Add(refreshFixedButton);flow.Controls.Add(row);flow.Controls.Add(fixedPasswordState);
   flow.Controls.Add(passwordAutoAccess);
-  flow.Controls.Add(new Label{Text=UiLocalization.Text("켜짐: 올바른 PW를 아는 사람이 승인창 없이 화면을 보고 마우스·키보드를 제어할 수 있습니다.\r\n꺼짐 또는 PW 공란: 직접 승인해야 합니다. 이미 연결된 세션은 [공유 중지]로 종료하세요."),AutoSize=true,MaximumSize=new Size(620,0),ForeColor=Color.DarkRed});
+  flow.Controls.Add(new Label{Text=UiLocalization.Text("켜짐: 비밀번호를 아는 사람이 승인 없이 화면을 보고 마우스와 키보드를 제어합니다.\r\n꺼짐 또는 비밀번호 없음: 직접 승인합니다. 기존 연결은 [공유 중지]로 끝내세요."),AutoSize=true,MaximumSize=new Size(620,0),ForeColor=Color.DarkRed});
   flow.Controls.Add(accessPolicyState);page.Controls.Add(flow);settingsTabs.TabPages.Add(page);
   passwordAutoAccess.CheckedChanged+=(s,e)=>{if(!changingAccessPolicy)ChangeAccessPolicy();};
   accessPolicyState.Text=UiLocalization.Text("저장된 접근 설정 — 서버 등록 확인 후 적용합니다.");
@@ -83,7 +83,7 @@ internal sealed partial class MainForm {
    var response=await c.UpdateAccessRuntimeAsync(passwordAutoAccess.Checked,accessNonce,automationCancellation.Token);
    if(shutdownBusy||epoch!=autoEpoch||version!=accessLocalVersion||!ReferenceEquals(c,client))return;
    accessClient=c;accessRuntimeEpoch=response.RuntimeEpoch;accessDeadline=start+Math.Max(0,(long)Math.Min(60000,(response.ExpiresAt-DateTimeOffset.UtcNow).TotalMilliseconds));
-   accessPolicyState.Text=response.Enabled?UiLocalization.Text("켜짐 · PW 확인 시 승인창 없이 화면·입력 공유 (이 창이 실행 중일 때)"):UiLocalization.Text("꺼짐 · 모든 연결은 직접 승인해야 합니다.");
+   accessPolicyState.Text=response.Enabled?UiLocalization.Text("켜짐 · PW 확인 시 승인창 없이 화면·입력 공유 (이 창이 실행 중일 때)"):UiLocalization.Text("꺼짐 · 연결할 때마다 직접 승인합니다.");
    var fixedState=await c.GetFixedPasswordStateAsync(automationCancellation.Token);
    if(epoch==autoEpoch&&ReferenceEquals(c,client)&&!shutdownBusy)fixedPasswordState.Text=fixedState.Configured?UiLocalization.Text("고정 PW 설정됨 (원문 조회 불가)"):UiLocalization.Text("고정 PW 없음 — 임시 PW 사용");
   }catch(OperationCanceledException){}

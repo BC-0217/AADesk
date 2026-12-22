@@ -11,7 +11,7 @@ namespace PeerDesk.Windows {
   internal VerifiedRelease Candidate {get;private set;}
   internal SignedUpdateCoordinator() { directory=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar); }
   internal string FloorPath {get{return Path.Combine(directory,".remotebridge-update-floor.dpapi");}}
-  UpdateApplyPolicy Policy(byte[] bytes) { using(var sha=SHA256.Create())return new UpdateApplyPolicy(directory,"RemoteBridge.exe",FloorPath,CandidateReleaseAnchor.PublicKey,CandidateReleaseAnchor.KeyId,"preview",Environment.Is64BitProcess?"windows-x64":"windows-x86",sha.ComputeHash(bytes),Environment.OSVersion.Version,2); }
+  UpdateApplyPolicy Policy(byte[] bytes) { using(var sha=SHA256.Create())return new UpdateApplyPolicy(directory,"AADesk.exe",FloorPath,CandidateReleaseAnchor.PublicKey,CandidateReleaseAnchor.KeyId,"preview",Environment.Is64BitProcess?"windows-x64":"windows-x86",sha.ComputeHash(bytes),Environment.OSVersion.Version,2); }
   // Explicit user action only. Existing/corrupt floors are never replaced.
   internal void InitializeTrustFloorExplicit() { Policy(new byte[0]).OpenFloor().InitializeExplicit(); }
   internal VerifiedRelease StageBundle(string bundleDirectory) {
@@ -57,7 +57,7 @@ namespace PeerDesk.Windows {
     // Exact parent executable and installed path must match this copied helper directory.
     step=2;using(var parent=Process.GetProcessById(job.ParentProcessId)) {
      if(parent.StartTime.ToUniversalTime().Ticks!=job.ParentStartUtcTicks||
-       !String.Equals(parent.MainModule.FileName,Path.Combine(self.directory,"RemoteBridge.exe"),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Parent binding mismatch.");
+       !String.Equals(parent.MainModule.FileName,Path.Combine(self.directory,"AADesk.exe"),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Parent binding mismatch.");
     }
     step=3;var receipts=new CandidateUpdateReceipts(self.directory);
     if(rollback) {
@@ -65,11 +65,11 @@ namespace PeerDesk.Windows {
      var release=self.VerifyHistorical(known.Manifest,known.Signature);
      WaitParent(job);
      var floor=self.Policy(job.Manifest).OpenFloor().LoadRequired();
-     UpdateFiles.Rollback(release,Path.Combine(self.directory,known.Backup),Path.Combine(self.directory,"RemoteBridge.exe"),floor,release.ReleaseId,release.Hash,release.Platform,2);
+     UpdateFiles.Rollback(release,Path.Combine(self.directory,known.Backup),Path.Combine(self.directory,"AADesk.exe"),floor,release.ReleaseId,release.Hash,release.Platform,2);
      receipts.Save(false,new CandidateUpdateReceipt{Manifest=known.Manifest,Signature=known.Signature});return 0;
     }
     var previous=receipts.Load(false);
-    if(previous!=null){var previousRelease=self.VerifyHistorical(previous.Manifest,previous.Signature);using(var f=File.OpenRead(Path.Combine(self.directory,"RemoteBridge.exe")))previousRelease.VerifyArtifact(f);}
+    if(previous!=null){var previousRelease=self.VerifyHistorical(previous.Manifest,previous.Signature);using(var f=File.OpenRead(Path.Combine(self.directory,"AADesk.exe")))previousRelease.VerifyArtifact(f);}
     step=4;string backup=UpdateApplyHelper.Apply(self.Policy(job.Manifest),job,CancellationToken.None);
     if(previous!=null){previous.Backup=Path.GetFileName(backup);receipts.Save(true,previous);}
     receipts.Save(false,new CandidateUpdateReceipt{Manifest=job.Manifest,Signature=job.Signature});return 0;

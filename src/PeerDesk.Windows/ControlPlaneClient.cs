@@ -180,7 +180,7 @@ namespace PeerDesk.Windows
             foreach (var row in rows)
             {
                 var x = row as Dictionary<string, object>;
-                if (x == null || (x.Count != 5 && x.Count != 9) || list.Count >= 500) throw new InvalidOperationException("세션 목록의 항목 또는 개수 제한이 잘못되었습니다.");
+                if (x == null || (x.Count != 5 && x.Count != 9 && !(x.Count==10&&x.ContainsKey("roomMode"))) || list.Count >= 500) throw new InvalidOperationException("세션 목록의 항목 또는 개수 제한이 잘못되었습니다.");
                 var item=ParseSessionObject(x); Guid sid; DateTimeOffset created;
                 if(item.SessionId.Length!=32||!Guid.TryParseExact(item.SessionId,"N",out sid)||!seen.Add(item.SessionId)||item.InitiatorDeviceId.Length>128||item.TargetDeviceId.Length>128||!TryParseUtc(item.CreatedAt,out created)||!(new[]{"Pending","Approved","Connected","Rejected","Revoked","Expired"}).Contains(item.Status))throw new InvalidOperationException("세션 목록 필드가 잘못되었습니다.");
                 list.Add(item);
@@ -240,6 +240,15 @@ namespace PeerDesk.Windows
             return ParseSession(Send("POST", "/api/v1/sessions/revoke", new { sessionId=id }, true, timeoutMs));
         }
         internal async Task RevokeAsync(string id,CancellationToken ct) { ParseSession(await SendJsonAsync("POST","/api/v1/sessions/revoke",new { sessionId=id },ct).ConfigureAwait(false)); }
+        internal async Task<SessionItem> RequestRoomAsync(string roomId,string target,string mode,CancellationToken ct)
+        {
+            var raw=await SendJsonAsync("POST","/api/v2/rooms/request",new {roomId,target,mode},ct).ConfigureAwait(false);
+            var item=ParseSession(raw);
+            Guid sid;
+            if(!Guid.TryParseExact(item.SessionId,"N",out sid)||item.RoomMode!=mode||item.InitiatorDeviceId!=DeviceId||
+                item.TargetDeviceId!=target||item.Status!="Pending")throw new InvalidDataException("Invalid room request response.");
+            return item;
+        }
         private SessionItem ParseSession(string raw)
         {
             var x=Deserialize<Dictionary<string,object>>(raw);
@@ -254,6 +263,13 @@ namespace PeerDesk.Windows
                 CreatedAt=RequireString(x,"createdAt")
             };
             ParseAuthorization(x,item);
+            object roomMode;
+            if(x.TryGetValue("roomMode",out roomMode)){
+                item.RoomMode=roomMode as string;
+                if(x.Count!=10||(item.RoomMode!="view"&&item.RoomMode!="control")||item.AuthorizationKind!="manual"||
+                   item.AutoApprovalEligible||item.RuntimeEpoch!=null||item.AuthorizationRevision!=0)
+                    throw new InvalidDataException("Invalid room authorization metadata.");
+            }
             return item;
         }
         // Authorization provenance is server-generated. Absent on old servers => manual / no auto (fail closed).
@@ -329,6 +345,19 @@ namespace PeerDesk.Windows
             if (!x.TryGetValue(key,out value) || !(value is string) || String.IsNullOrWhiteSpace((string)value))
                 throw new InvalidOperationException("세션 응답 필드가 잘못되었습니다: "+key);
             return (string)value;
+        }
+        internal bool RoomGuest { get; private set; }
+        internal async Task<string> JoinGuestAsync(object entry,CancellationToken ct)
+        {
+            if(Token!=null)throw new InvalidOperationException();
+            var raw=await Task.Run(()=>Send("POST","/api/v2/rooms/guest",entry,false,10000,ct),ct).ConfigureAwait(false);
+            var data=Deserialize<Dictionary<string,object>>(raw);
+            string id=RequireString(data,"deviceId"), token=RequireString(data,"bearerToken");
+            if(!CredentialFormat.IsNewDeviceId(id)||token.Length!=44||Convert.FromBase64String(token).Length!=32)
+                throw new InvalidDataException();
+            DeviceId=id; Token=token; RoomGuest=true;
+            Interlocked.Add(ref credentialRevision,2);
+            return raw;
         }
         internal Task<string> SendJsonAsync(string method, string path, object body, CancellationToken cancellationToken)
         {
@@ -481,6 +510,9 @@ namespace PeerDesk.Windows
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
             var uri = new Uri(profile.RendezvousUrl.TrimEnd('/') + path);
             var req=(HttpWebRequest)WebRequest.Create(uri);
+            if(auth&&method=="POST"&&(path=="/api/v1/sessions/request"||path=="/api/v2/rooms/request"||
+                (path.StartsWith("/api/v1/sessions/",StringComparison.Ordinal)&&path.EndsWith("/sharing",StringComparison.Ordinal))))
+                req.Headers["X-PeerDesk-Cadence"]="1";
             int boundedTimeout = Math.Max(1, Math.Min(10000, timeoutMs));
             req.Method=method; req.AllowAutoRedirect=false; req.Timeout=boundedTimeout; req.ReadWriteTimeout=boundedTimeout;
             req.Proxy=null;
@@ -649,7 +681,7 @@ namespace PeerDesk.Windows
     internal sealed class SessionItem
     {
         public string SessionId, InitiatorDeviceId, TargetDeviceId, Status, CreatedAt;
-        public string AuthorizationKind="manual", RuntimeEpoch;
+        public string AuthorizationKind="manual", RuntimeEpoch, RoomMode;
         public long AuthorizationRevision;
         public bool AutoApprovalEligible;
         public override string ToString() { return "요청 "+InitiatorDeviceId+" → 대상 "+TargetDeviceId+"   ·   "+Status; }

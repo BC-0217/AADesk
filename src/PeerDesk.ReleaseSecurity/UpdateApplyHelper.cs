@@ -20,7 +20,7 @@ namespace PeerDesk.ReleaseSecurity
             byte[] approvedManifestSha256,Version os,int schema)
         {
             DirectoryPath=Path.GetFullPath(installDirectory);
-            if(fixedExecutableName!="RemoteBridge.exe"||approvedManifestSha256==null||approvedManifestSha256.Length!=32||
+            if(fixedExecutableName!="AADesk.exe"||approvedManifestSha256==null||approvedManifestSha256.Length!=32||
                 trustedPublicKey.Modulus==null||trustedPublicKey.Modulus.Length<256||trustedPublicKey.Exponent==null)
                 throw new InvalidDataException("Release anchor or fixed executable policy is unavailable.");
             Destination=Path.Combine(DirectoryPath,fixedExecutableName);FloorPath=Path.GetFullPath(floorPath);

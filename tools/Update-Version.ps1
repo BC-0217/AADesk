@@ -1,9 +1,10 @@
 [CmdletBinding()]
 param(
-    [string]$ProjectRoot = (Join-Path $PSScriptRoot '..'),
+    [string]$ProjectRoot,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+if (!$ProjectRoot) { $ProjectRoot = Join-Path $PSScriptRoot '..' }
 $root = [IO.Path]::GetFullPath($ProjectRoot)
 $project = Join-Path $root 'src/PeerDesk.Windows'
 $versionPath = Join-Path $project 'Version.props'
@@ -36,10 +37,12 @@ try {
             foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse) {
                 $rel = $f.FullName.Substring($root.Length).Replace('\','/')
                 if ($rel -match '/(bin|obj)/' -or $f.FullName -eq $versionPath) { continue }
-                if ($f.Extension -in @('.cs','.csproj','.props','.targets','.json','.resx')) { $paths.Add($f.FullName) }
+                if ($f.Extension -in @('.cs','.csproj','.props','.targets','.json','.resx','.cpp','.ico','.png')) { $paths.Add($f.FullName) }
             }
         }
     }
+    $nativeBuild = Join-Path $root 'tools/Build-Video.cmd'
+    if (Test-Path -LiteralPath $nativeBuild -PathType Leaf) { $paths.Add($nativeBuild) }
     $paths.Add($PSCommandPath)
     $sha = [Security.Cryptography.SHA256]::Create()
     $stream = New-Object IO.MemoryStream
@@ -49,6 +52,10 @@ try {
             $name = [Text.Encoding]::UTF8.GetBytes($rel + [char]0)
             $stream.Write($name, 0, $name.Length)
             $data = [IO.File]::ReadAllBytes($path)
+            # Git publishes text with LF. A checkout must not consume another version.
+            if ([IO.Path]::GetExtension($path) -notin @('.ico','.png')) {
+                $data = [Text.Encoding]::UTF8.GetBytes([Text.Encoding]::UTF8.GetString($data).Replace("`r`n","`n"))
+            }
             $length = [BitConverter]::GetBytes([long]$data.Length)
             $stream.Write($length, 0, $length.Length)
             $stream.Write($data, 0, $data.Length)

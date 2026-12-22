@@ -9,7 +9,7 @@ namespace PeerDesk.ReleaseSecurity {
   public int MinimumSchema,MaximumSchema;
   public byte[] Sha256;
   internal void Validate() {
-   if(Product!="RemoteBridge"||(Channel!="preview"&&Channel!="stable")||(Platform!="windows-x86"&&Platform!="windows-x64"&&Platform!="linux-x64"))throw new InvalidDataException("Unsupported release identity.");
+   if(Product!="AADesk"||(Channel!="preview"&&Channel!="stable")||(Platform!="windows-x86"&&Platform!="windows-x64"&&Platform!="linux-x64"))throw new InvalidDataException("Unsupported release identity.");
    Ascii(ReleaseId,64);Ascii(KeyId,64);Ascii(MinimumOS,32);Ascii(ArtifactName,100);
    if(ArtifactName.IndexOfAny(new[]{'/', '\\', ':', '*','?','"','<','>','|'})>=0||ArtifactName.Contains("..")||ArtifactName.EndsWith(".")||ArtifactName.EndsWith(" "))throw new InvalidDataException("Unsafe artifact name.");
    if(Sequence<=0||IssuedAt<0||ExpiresAt<=IssuedAt||ArtifactLength<1||ArtifactLength>536870912||MinimumSchema<1||MaximumSchema<MinimumSchema||Sha256==null||Sha256.Length!=32)throw new InvalidDataException("Invalid release bounds.");

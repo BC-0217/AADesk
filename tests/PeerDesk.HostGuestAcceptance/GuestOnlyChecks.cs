@@ -12,18 +12,18 @@ internal static partial class Program {
   string bPath=Path.Combine(output,"guest-b-"+Guid.NewGuid().ToString("N")+".json"),cPath=Path.Combine(output,"guest-c-"+Guid.NewGuid().ToString("N")+".json");
   SettingsState bState,cState;
   using(var b=new MainForm(Path.Combine(output,"history-b.json"),bPath,bootstrap)){
-   await Show(b);Check(b.Text.StartsWith("RemoteBridge",StringComparison.Ordinal),"Main product window uses RemoteBridge brand");
-   SettingsPage(b);Check(Find<ComboBox>(b,"ServerRole").SelectedIndex==0,"Fresh RemoteBridge defaults to Guest");
+   await Show(b);Check(b.Text.StartsWith("AADesk",StringComparison.Ordinal),"Main product window uses AADesk brand");
+   SettingsPage(b);Check(Find<ComboBox>(b,"ServerRole").SelectedIndex==0,"Fresh AADesk defaults to Guest");
    Check(!Find<TextBox>(b,"ServerAddress").Visible&&!Find<TextBox>(b,"ServerFingerprint").Visible,"Guest does not need endpoint or pin input");
    await Join(b,join);bState=new SettingsStore(bPath).Load();
-   Check(bState.IsRegistered&&bState.DeviceId.Length==10&&bState.TemporaryPassword.Length==9,"RemoteBridge Guest B joins AWS by server name and participant password");
+   Check(bState.IsRegistered&&bState.DeviceId.Length==10&&bState.TemporaryPassword.Length==9,"AADesk Guest B joins AWS by server name and participant password");
    Check(Find<TextBox>(b,"GuestJoinPassword").Text.Length==0,"Guest participant password clears after join");
    Find<TabControl>(b,"ServerSettingsTabs").SelectedIndex=0;Capture(b,"remotebridge-guest-b.png");
    await Close(b);
   }
   using(var c=new MainForm(Path.Combine(output,"history-c.json"),cPath,bootstrap)){
    await Show(c);await Join(c,join);cState=new SettingsStore(cPath).Load();
-   Check(cState.IsRegistered&&cState.DeviceId!=bState.DeviceId,"RemoteBridge Guest C obtains independent actual registration");
+   Check(cState.IsRegistered&&cState.DeviceId!=bState.DeviceId,"AADesk Guest C obtains independent actual registration");
    await Close(c);
   }
   var bClient=Client(bState);var cClient=Client(cState);

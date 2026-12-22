@@ -152,7 +152,7 @@ namespace PeerDesk.Windows {
             using(var cancel=new CancellationTokenSource())
             using(var dialog=new Form{Text=UiLocalization.Text("파일 보내기"),ClientSize=new Size(420,130),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedToolWindow}){
                 var label=new Label{Left=12,Top=12,Width=395,Text=info.Name};var progress=new ProgressBar{Left=12,Top=42,Width=395};
-                var pause=new Button{Text=UiLocalization.Text("일시 중지"),Left=200,Top=82,Width=100};var stop=new Button{Text=UiLocalization.Text("취소"),Left=305,Top=82,Width=100};
+                var pause=new SoftButton{Padding=new Padding(3,0,3,0),Text=UiLocalization.Text("일시 중지"),Left=200,Top=82,Width=100};var stop=new SoftButton{Name="CancelTransfer",Padding=new Padding(3,0,3,0),Text=UiLocalization.Text("취소"),Left=305,Top=82,Width=100};
                 pause.Click+=(s,e)=>{paused=!paused;pause.Text=paused?UiLocalization.Text("계속 보내기"):UiLocalization.Text("일시 중지");};stop.Click+=(s,e)=>cancel.Cancel();dialog.FormClosing+=(s,e)=>cancel.Cancel();
                 dialog.Controls.AddRange(new Control[]{label,progress,pause,stop});dialog.Show(owner);
                 try{

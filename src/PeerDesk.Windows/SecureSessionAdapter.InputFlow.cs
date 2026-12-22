@@ -11,7 +11,8 @@ namespace PeerDesk.Windows {
     // All control messages travel on authenticated control channel 0 and are bound to this session's sharing generation
     // (the session itself is bound by the key context). Old peers ignore unknown control kinds, so they stay on single sends.
     internal sealed partial class SecureSessionAdapter {
-        const byte InputCapsOffer=90, InputCapsAck=91, InputFailureNotice=92, InputFailureAck=93, InputControlVersion=1;
+        const byte InputCapsOffer=90, InputCapsAck=91, InputFailureNotice=92, InputFailureAck=93, VideoStop=94, InputControlVersion=1;
+        const int CapVideo=4;
         const int CapBatch=1, CapFailureNotice=2, LocalInputCaps=CapBatch|CapFailureNotice, InputControlLength=11;
         internal const int MaxInputBatchEvents=32, MaxInputBatchBytes=16384;
         const byte BatchMagic=0xB1, BatchVersion=1;const int BatchHeaderBytes=6, BatchEventBytes=39;
@@ -19,6 +20,13 @@ namespace PeerDesk.Windows {
         // Field initializers are avoided so constructor-bypassing fixtures see safe zero defaults.
         int capsOfferSent,capsOfferReceived,capsAckReceived,peerAckedCaps,localAckedCaps,peerInputFailure,localInputFailure,packetNoticeReason,batchSamples;
         TaskCompletionSource<bool> failureAck;
+        int videoStopped,videoOffered;
+        bool SupportsVideo {get{return descriptor!=null&&descriptor.IsStrictCaptureV1&&descriptor.ScreenCadenceV1&&(descriptor.PermissionBits&1)!=0&&VideoCodec.Available;}}
+        internal bool VideoSending {get{return !initiator&&Volatile.Read(ref videoStopped)==0&&(Volatile.Read(ref peerAckedCaps)&CapVideo)!=0;}}
+        internal void StopVideo(){
+            if(Interlocked.Exchange(ref videoStopped,1)==0&&initiator&&(Volatile.Read(ref localAckedCaps)&CapVideo)!=0)
+                SendControlBestEffort(InputControl(VideoStop,0));
+        }
         internal bool InputBatchingReady {get{return initiator&&crypto!=null&&lifetime!=null&&Ready&&(Volatile.Read(ref peerAckedCaps)&CapBatch)!=0&&(descriptor.PermissionBits&2)!=0;}}
         internal bool InputFailureNoticeReady {get{return (Volatile.Read(ref peerAckedCaps)&CapFailureNotice)!=0;}}
         internal PeerInputFailureReason PeerInputFailure {get{return (PeerInputFailureReason)Volatile.Read(ref peerInputFailure);}}
@@ -29,26 +37,31 @@ namespace PeerDesk.Windows {
         // Called once after key confirmation; never blocks the handshake and never waits for an old peer.
         void AnnounceInputCapabilities(){
             if(Interlocked.Exchange(ref capsOfferSent,1)!=0)return;
-            SendControlBestEffort(InputControl(InputCapsOffer,LocalInputCaps));
+            if(!initiator&&SupportsVideo)Volatile.Write(ref videoOffered,CapVideo);
+            SendControlBestEffort(InputControl(InputCapsOffer,LocalInputCaps|Volatile.Read(ref videoOffered)));
         }
         void SendControlBestEffort(byte[] payload){
             Task t;try{t=SendAsync(0,payload,lifetime.Token);}catch(Exception){return;}
             t.ContinueWith(x=>{var ignored=x.Exception;},CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted|TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         }
         bool ReceiveInputControl(byte[] plain){
-            if(plain.Length==0||plain[0]<InputCapsOffer||plain[0]>InputFailureAck)return false;
+            if(plain.Length==0||plain[0]<InputCapsOffer||plain[0]>VideoStop)return false;
             if(plain.Length!=InputControlLength||plain[1]!=InputControlVersion||ReadInt64(plain,2)!=descriptor.SharingGeneration)throw new InvalidDataException("Input control message invalid.");
             int value=plain[10];
             switch(plain[0]){
+                case VideoStop:
+                    if(initiator||value!=0||(Volatile.Read(ref peerAckedCaps)&CapVideo)==0)throw new InvalidDataException("Unexpected video stop.");
+                    StopVideo();return true;
                 case InputCapsOffer:{
                     if(Interlocked.Exchange(ref capsOfferReceived,1)!=0)throw new InvalidDataException("Duplicate input capability offer.");
                     // Only the input receiver (target) accepts batches; both sides may accept failure notices.
                     int accepted=value&(initiator?CapFailureNotice:LocalInputCaps);
+                    if(initiator&&(value&CapVideo)!=0&&SupportsVideo)accepted|=CapVideo;
                     Volatile.Write(ref localAckedCaps,accepted);
                     SendControlBestEffort(InputControl(InputCapsAck,accepted));
                     return true;}
                 case InputCapsAck:
-                    if(Volatile.Read(ref capsOfferSent)==0||(value&~LocalInputCaps)!=0||(!initiator&&(value&CapBatch)!=0))throw new InvalidDataException("Unexpected input capability ACK.");
+                    if(Volatile.Read(ref capsOfferSent)==0||(value&~(LocalInputCaps|Volatile.Read(ref videoOffered)))!=0||(!initiator&&(value&CapBatch)!=0))throw new InvalidDataException("Unexpected input capability ACK.");
                     if(Interlocked.Exchange(ref capsAckReceived,1)!=0)throw new InvalidDataException("Duplicate input capability ACK.");
                     Volatile.Write(ref peerAckedCaps,value);
                     DiagnosticLog.Event(DiagEvent.InputCapability,diagCorrelation,DiagValue.Of(DiagKey.Capabilities,(long)value),DiagValue.Of(DiagKey.Initiator,initiator));

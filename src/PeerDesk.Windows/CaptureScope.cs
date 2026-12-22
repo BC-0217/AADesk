@@ -48,12 +48,18 @@ namespace PeerDesk.Windows
         internal Bitmap Capture() { return Capture(1920,1080); }
         internal Bitmap Capture(int maxWidth,int maxHeight)
         {
+            Size unused;
+            return CaptureMeasured(maxWidth,maxHeight,out unused);
+        }
+        internal Bitmap CaptureMeasured(int maxWidth,int maxHeight,out Size sourceSize)
+        {
             if(maxWidth<1||maxWidth>1920||maxHeight<1||maxHeight>1080)throw new ArgumentOutOfRangeException("capture output bounds");
             if(!IsCurrent()) throw new InvalidOperationException("capture scope is no longer valid.");
             Rectangle bounds;
             if(desktop) bounds=DesktopBounds();
             else { RECT r; if(!GetClientRect(hwnd,out r))throw new InvalidOperationException("GetClientRect failed."); bounds=new Rectangle(0,0,r.Right-r.Left,r.Bottom-r.Top); }
             if(bounds.Width<=0||bounds.Height<=0||(long)bounds.Width*bounds.Height>16777216)throw new InvalidOperationException("capture source bounds invalid or exceed 16MP safety cap.");
+            sourceSize=bounds.Size;
             double scale=Math.Min(1.0,Math.Min((double)maxWidth/bounds.Width,(double)maxHeight/bounds.Height));
             int w=Math.Max(1,(int)Math.Floor(bounds.Width*scale)), h=Math.Max(1,(int)Math.Floor(bounds.Height*scale));
             if((long)w*h>2073600)throw new InvalidOperationException("capture pixel budget exceeded.");
@@ -71,6 +77,13 @@ namespace PeerDesk.Windows
                     return bmp;
                 }
                 if(desktop) {
+                    // Ask GDI to scale during the copy. Remote/display drivers may reject
+                    // transfers across devices; retain the original bounded capture fallback.
+                    IntPtr screen=GetDC(IntPtr.Zero);
+                    if(screen!=IntPtr.Zero) {
+                        try { if(TryScaleCopy(g,screen,bounds,w,h))return bmp; }
+                        finally { ReleaseDC(IntPtr.Zero,screen); }
+                    }
                     using(var full=new Bitmap(bounds.Width,bounds.Height,PixelFormat.Format24bppRgb))
                     using(var fg=Graphics.FromImage(full)) {
                         fg.CopyFromScreen(bounds.Left,bounds.Top,0,0,bounds.Size,CopyPixelOperation.SourceCopy);
@@ -90,6 +103,28 @@ namespace PeerDesk.Windows
             return bmp;
             } catch { bmp.Dispose();throw; }
         }
+        internal static bool TryScaleCopy(Graphics output,IntPtr source,Rectangle bounds,int w,int h)
+        {
+            if(source==IntPtr.Zero||bounds.Width<=0||bounds.Height<=0||w<=0||h<=0)return false;
+            IntPtr dest=output.GetHdc();
+            try {
+                int state=SaveDC(dest);
+                if(state==0)return false;
+                try {
+                    const int Halftone=4, SrcCopy=0x00CC0020;
+                    return SetStretchBltMode(dest,Halftone)!=0 && SetBrushOrgEx(dest,0,0,IntPtr.Zero)
+                        && StretchBlt(dest,0,0,w,h,source,bounds.Left,bounds.Top,bounds.Width,bounds.Height,SrcCopy);
+                } finally { RestoreDC(dest,state); }
+            } finally { output.ReleaseHdc(dest); }
+        }
+        [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window,IntPtr dc);
+        [DllImport("gdi32.dll")] private static extern int SaveDC(IntPtr dc);
+        [DllImport("gdi32.dll")] private static extern bool RestoreDC(IntPtr dc,int state);
+        [DllImport("gdi32.dll")] private static extern int SetStretchBltMode(IntPtr dc,int mode);
+        [DllImport("gdi32.dll")] private static extern bool SetBrushOrgEx(IntPtr dc,int x,int y,IntPtr previous);
+        [DllImport("gdi32.dll")] private static extern bool StretchBlt(IntPtr dest,int x,int y,int w,int h,
+            IntPtr src,int sx,int sy,int sw,int sh,int operation);
         internal Rectangle GetInputBounds()
         {
             if(desktop)return DesktopBounds();

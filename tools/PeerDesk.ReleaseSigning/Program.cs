@@ -35,11 +35,11 @@ internal static class Program {
    rsa.PersistKeyInCsp=false;try{rsa.FromXmlString(new UTF8Encoding(false,true).GetString(raw));}finally{Array.Clear(raw,0,raw.Length);}
    byte[] hash;long size;using(var f=File.OpenRead(a[2]))using(var sha=SHA256.Create()){size=f.Length;hash=sha.ComputeHash(f);}
    var now=DateTimeOffset.UtcNow;
-   var m=new ReleaseManifest{Product="RemoteBridge",Channel="preview",Platform=a[6],ReleaseId=a[5],ArtifactName="RemoteBridge.exe",KeyId="candidate-local-v1",MinimumOS="6.1",Sequence=long.Parse(a[4],System.Globalization.CultureInfo.InvariantCulture),IssuedAt=now.ToUnixTimeSeconds(),ExpiresAt=now.AddDays(30).ToUnixTimeSeconds(),ArtifactLength=size,Sha256=hash,MinimumSchema=1,MaximumSchema=2};
+   var m=new ReleaseManifest{Product="AADesk",Channel="preview",Platform=a[6],ReleaseId=a[5],ArtifactName="AADesk.exe",KeyId="candidate-local-v1",MinimumOS="6.1",Sequence=long.Parse(a[4],System.Globalization.CultureInfo.InvariantCulture),IssuedAt=now.ToUnixTimeSeconds(),ExpiresAt=now.AddDays(30).ToUnixTimeSeconds(),ArtifactLength=size,Sha256=hash,MinimumSchema=1,MaximumSchema=2};
    byte[] canonical=m.Encode(),sig=rsa.SignData(canonical,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
    Directory.CreateDirectory(a[3]);
    WriteNew(Path.Combine(a[3],"release.manifest"),canonical);WriteNew(Path.Combine(a[3],"release.signature"),sig);
-   using(var source=File.OpenRead(a[2]))using(var dest=new FileStream(Path.Combine(a[3],"RemoteBridge.exe"),FileMode.CreateNew,FileAccess.Write,FileShare.None)){source.CopyTo(dest);dest.Flush(true);}
+   using(var source=File.OpenRead(a[2]))using(var dest=new FileStream(Path.Combine(a[3],"AADesk.exe"),FileMode.CreateNew,FileAccess.Write,FileShare.None)){source.CopyTo(dest);dest.Flush(true);}
   }
  }
  static byte[] Read(string p,int max){using(var f=File.OpenRead(p)){var b=new byte[max+1];int n=0,k;while(n<b.Length&&(k=f.Read(b,n,b.Length-n))>0)n+=k;if(n>max)throw new InvalidDataException();Array.Resize(ref b,n);return b;}}

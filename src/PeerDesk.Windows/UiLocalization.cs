@@ -94,16 +94,45 @@ namespace PeerDesk.Windows {
             foreach(Control child in root.Controls)ApplyText(child);
         }
         private static readonly ConditionalWeakTable<ListControl,object> drawnLists=new ConditionalWeakTable<ListControl,object>();
+        internal static Size ChoiceExtent(ComboBox combo){
+            int width=0,height=TextRenderer.MeasureText("Ag한글",combo.Font).Height;
+            foreach(object item in combo.Items){
+                string caption=item is UiLanguage?item.ToString():Text(Canonical(combo.GetItemText(item)));
+                var size=TextRenderer.MeasureText(caption,combo.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+                width=Math.Max(width,size.Width);height=Math.Max(height,size.Height);
+            }
+            return new Size(width+SystemInformation.VerticalScrollBarWidth+Math.Max(20,combo.Font.Height),height+Math.Max(8,combo.Font.Height/3));
+        }
+        private static void FitChoice(ComboBox combo){
+            if(combo.IsDisposed||combo.DrawMode!=DrawMode.OwnerDrawFixed)return;
+            var size=ChoiceExtent(combo);
+            if(combo.ItemHeight!=size.Height)combo.ItemHeight=size.Height;
+            // Standalone selectors can grow. Full-width settings fields follow their scroll panel.
+            if(combo.Name=="ServerRole"||combo.Name=="ViewerZoom"||combo.Name=="UiLanguage"||
+               combo.Name=="UiTheme"||combo.Name.StartsWith("Room",StringComparison.Ordinal)){
+                if(combo.Width<size.Width)combo.Width=size.Width;
+            }
+            int width=Math.Max(combo.Width,size.Width);
+            if(combo.IsHandleCreated)width=Math.Min(width,Screen.FromControl(combo).WorkingArea.Width);
+            if(combo.DropDownWidth!=width)combo.DropDownWidth=width;
+        }
         private static void WireList(ListControl list){
-            if(list==null)return;object marker;if(drawnLists.TryGetValue(list,out marker))return;
+            if(list==null)return;object marker;if(drawnLists.TryGetValue(list,out marker)){if(list is ComboBox)FitChoice((ComboBox)list);return;}
             var combo=list as ComboBox;var box=list as ListBox;
             if(combo!=null&&combo.DrawMode!=DrawMode.Normal||box!=null&&box.DrawMode!=DrawMode.Normal)return;
             DrawItemEventHandler draw=(s,e)=>{
                 if(e.Index<0)return;var control=(ListControl)s;object item=combo!=null?combo.Items[e.Index]:box.Items[e.Index];
-                e.DrawBackground();string text=item is UiLanguage?item.ToString():Text(Canonical(item==null?"":item.ToString()));
-                TextRenderer.DrawText(e.Graphics,text,control.Font,e.Bounds,e.ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);e.DrawFocusRectangle();
+                e.DrawBackground();string text=item is UiLanguage||item is RoomPeer?item.ToString():Text(Canonical(item==null?"":item.ToString()));
+                TextRenderer.DrawText(e.Graphics,text,control.Font,e.Bounds,e.ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);e.DrawFocusRectangle();
             };
-            if(combo!=null){combo.DrawMode=DrawMode.OwnerDrawFixed;combo.ItemHeight=combo.Font.Height+4;combo.DrawItem+=draw;combo.FontChanged+=(s,e)=>combo.ItemHeight=combo.Font.Height+4;}
+            if(combo!=null){
+                combo.DrawMode=DrawMode.OwnerDrawFixed;combo.DrawItem+=draw;
+                combo.FontChanged+=(s,e)=>FitChoice(combo);
+                combo.HandleCreated+=(s,e)=>FitChoice(combo);
+                combo.DropDown+=(s,e)=>FitChoice(combo);
+                combo.VisibleChanged+=(s,e)=>{if(combo.Visible)FitChoice(combo);};
+                FitChoice(combo);
+            }
             if(box!=null){box.DrawMode=DrawMode.OwnerDrawFixed;box.ItemHeight=box.Font.Height+4;box.DrawItem+=draw;box.FontChanged+=(s,e)=>box.ItemHeight=box.Font.Height+4;}
             drawnLists.Add(list,new object());
         }

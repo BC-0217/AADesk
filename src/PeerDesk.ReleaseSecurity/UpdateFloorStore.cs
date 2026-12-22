@@ -18,6 +18,9 @@ namespace PeerDesk.ReleaseSecurity
                 releaseKeyFingerprint==null||releaseKeyFingerprint.Length!=64)throw new ArgumentException("Invalid update floor binding.");
             foreach(char c in releaseKeyFingerprint)if(!Uri.IsHexDigit(c))throw new ArgumentException("Invalid release key fingerprint.");
             path=Path.GetFullPath(exactPath);
+            // Preserve the prior installation's anti-rollback binding across the rename.
+            if(String.Equals(Path.GetFileName(installationPath),"AADesk.exe",StringComparison.OrdinalIgnoreCase))
+                installationPath=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(installationPath)),"RemoteBridge.exe");
             using(var sha=SHA256.Create())entropy=sha.ComputeHash(Encoding.UTF8.GetBytes(
                 "RemoteBridge.UpdateFloor.v1\n"+Path.GetFullPath(installationPath).ToUpperInvariant()+"\n"+releaseKeyFingerprint.ToUpperInvariant()));
         }

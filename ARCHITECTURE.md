@@ -1,5 +1,87 @@
 # RemoteBridge architecture
 
+## AADesk preview.57 — public integration
+
+The product, signed candidate identity and Windows executable are AADesk. The AA icon is separate from the AADesk wordmark. The main footer and About dialog use the embedded gold lettering. Prior identity, pairing, session and input-owner constants are deliberately stable. Existing update floor binding is preserved; new installation receipts are separate. Older notes below describe stages of the work: current rooms are tab 3, the viewer only displays FPS while connected, and negotiated video supersedes the JPEG-only stage.
+
+## RB-UI-11 — 원격 표시와 시스템 키 (로컬 2026-12-23)
+
+공유 중 표시하는 수치는 실제 표시한 고유 프레임 기준 2초 이동 FPS입니다. 1초 간격으로 정수 값이 바뀔 때만 하단 문구를 바꾸고 오류와 종료 안내는 보존합니다. 로그 집계는 유지합니다.
+
+상태 입력 권한이 있는 원격 뷰어가 전경이고 입력 가능한 동안만 Windows 키와 Alt+Tab, Alt+Esc, Ctrl+Esc를 별도 처리합니다. 주입된 이벤트는 제외하며 일반 키는 기존 창 처리 경로를 따릅니다. 포커스를 잃거나 연결이 종료되면 해제합니다. 보안 데스크톱과 Ctrl+Alt+Del은 대상이 아닙니다. 실기 Windows 셸 동작은 미검증입니다.
+
+탭 머리글은 공통 테마로 그리고 고대비에서는 기본 표시를 사용합니다. 드롭다운은 현지화된 항목을 실측하며 공유방 설정 묶음은 폭에 맞춰 줄바꿈합니다.
+
+## RB-HYBRID-01 — Windows 영상·입력 (로컬 2026-12-23)
+
+`tools/Build-Video.cmd artifacts/build/hybrid-1223/native`로 x64 도우미를 빌드하고 dotnet build에 `-p:VideoCodecPath=<PeerDesk.Video.dll 절대경로>`를 전달합니다. preview.51부터 도우미는 EXE 리소스에 내장합니다. 내장 SHA-256을 검증하고 %LOCALAPPDATA%/RemoteBridge/Codecs/<SHA256>/에 최초 생성한 뒤 다시 검증해 로드합니다. 실행 폴더의 외부 DLL은 사용하지 않습니다. 미포함 빌드는 JPEG로 동작합니다.
+
+가속 캡처 v1에서 송신자가 기존 인증된 90/91 제어 메시지의 비트 4를 제안하고 수신자가 수락한 경우에만 Windows MF 동기 H.264 baseline을 사용합니다. 프레임 길이 필드 -(2000000+n)은 새 스트림, -(1000000+n)은 연속 영상입니다. 기존 양수 JPEG와 -n 무손실은 유지합니다. 송신은 원본 증명과 전송 한도를 보존하며 크기 변경·누락 뒤 참조를 재설정합니다. 수신은 최대 4개 참조 프레임을 대기시키며 복원 실패나 연속성 상실 시 94로 영상 중단을 요청합니다. 정지 화면은 크기 한도 내 무손실 보정을 시도합니다.
+
+기본 키는 상대 IME를 따릅니다. 한글·문자 입력은 별도 로컬 입력창에서 확정한 1~16개의 일반 BMP 문자만 기존 제어 권한·입력 큐로 보냅니다. 클립보드는 사용하지 않습니다. 키 및 내용은 기록하지 않습니다. 두 PC에서 실제 IME·단축키·다중 화면 배율과 연결 성능을 별도 확인해야 합니다.
+
+## RB-UI-10 — 설정 레이아웃과 중계 종료 판정 (로컬, 2026-12-23)
+
+화면·편의는 화질·화면 / 연결·권한 / 확인한 상대 PC / 진단·업데이트로 구분한다. 각 페이지는 표시 폭과 폰트에 맞춰 문구를 측정하고 세로 스크롤한다. 공유방의 화질·프레임·해상도는 각각 별도 열에 둔다.
+
+엄격한 캡처 v1 중계 수신의 첫 실패가 ConnectionReset이고 그로 인해 전송이 취소되면 정상 종료 후보로만 분류한다. 호출자 취소는 제외한다. 기존 세션에 묶인 종료 확인으로 정상 종료가 입증돼야만 오류를 해제한다. 독립 오류나 확인 실패는 숨기지 않는다.
+
+## RB-UI-09 — minimize on connection (local, 2026-12-23)
+
+The sharing PC minimizes the main window and the independent indicator once the monitored share is running. The taskbar title identifies view-only vs input-enabled sharing. The tray menu stops sharing, and double-click restores the indicator. Consent dialogs remain interactive. The viewer is not owned by the main window; the latter minimizes only after the first displayed frame. Restore the previous main window state on close only if minimized by this flow.
+
+## RB-QUALITY-08 — sender and viewer diagnostics (local, 2026-12-23)
+
+Secure Auto uses post-capture processing and upload time (not permit wait or raw capture time) with a 100 ms minimum adaptation budget. This does not change pacing, byte limits or lease validation. CaptureMetrics samples every two seconds and on level transitions, with source, captured and transmitted sizes; Quality is actual JPEG quality (0 for lossless), TargetQuality is requested. ScreenWindow and DisplayWindow report local throughput, gaps and stage p95s in bounded windows. FpsTenths is frames/s × 10, ScalePermille is displayed/received width × 1000. Sequence gaps can include coalescing or pre-send drops, not necessarily network loss. Viewer timing is local processing, not end-to-end latency. No image, user content, credentials or network identifiers are logged. Existing 3 MiB local ring retained.
+
+## RB-FPS-07 — negotiated cadence and text fidelity (local, 2026-12-23)
+
+The initiating ID/room request and target sharing request independently advertise X-PeerDesk-Cadence: 1. A new server requires both, stateful optimized capture v1 and an active share. Its response and strict 13-field opaque descriptor have screenCadenceVersion=1 and minFrameIntervalMs=34. The existing authenticated session context includes the exact interval. Legacy strict descriptors remain 12 fields / 100 ms; a missing or malformed extension cannot enable faster capture. Raw media limits do not change.
+
+The secure sender still requires a fresh individual grant per capture, 250 ms from request start, with existing revocation and send guards. No extra grants are buffered. Direct floor 34 ms; relay floor 67 ms to budget both GET and POST alongside 50 ms input polling under the existing shared 60 ops/s limit. Session UI offers Auto/10/15/30 caps and Auto/720p/1080p bounds, no upscaling. These are ceilings, not guaranteed rates.
+
+Fresh captures are compared byte-for-byte without row padding. Identical content is suppressed for up to 200 ms between sends; Auto attempts 1080p detail after stationary samples. Only negotiated encrypted frames may use a negative payload length for a standalone DEFLATE stream of exactly width × height × 3 packed BGR bytes, up to 524000 compressed bytes. Otherwise independent JPEG frames remain the fallback. The viewer reports local decode/display preparation p95, not network latency. No GPU video codec, delta dependencies or 60 FPS support in this build.
+
+## RB-ID-05 — outbound connection readiness (local, 2026-12-22)
+
+Target fields remain editable during local password checks. A verified device outside rooms can request access independently of its own temporary password. A click during polling waits for the lifecycle gate and rechecks identity, room epoch and target inputs. Unverified devices get registration or retry instead of a send action. Room membership still isolates ID requests.
+
+## RB-UI-04 — navigation and actions (local, 2026-12-22)
+
+Home (ID), connection management and rooms are tabs 1–3 respectively. Korean display copy changes preserve locale keys. SoftButton uses rounded ends and stable control names for dark-theme action colors; labels still identify actions. Rooms expose sender quality preferences, not a separate frame scheduler or a remote FPS override.
+
+## RB-ROOM-03 — room-first client (local, 2026-12-22)
+
+The entry form and roster share one viewport. Enter advances from name to password, then joins; creation stays explicit. The first sole remote is selected, never granted permission. Unchanged heartbeats preserve list state; a replacement device cannot inherit a selection. The sender can change quality or stop sharing from the roster. Existing consent, capture limits and server protocol remain unchanged.
+
+Auto mode can sharpen one level after 12 healthy light capture cycles (at most 60% of interval, under 96 KB and 20 ms encode) or step down after two overloaded heavy cycles at least 175% of interval. Other observations retain 30/3 hysteresis. These are policy thresholds, not measured network performance.
+
+## RB-ROOM-02 — direct guest rooms (local, 2026-12-22)
+
+- Fresh PC: pinned DirectoryBootstrap → MainForm.Rooms → ControlPlaneClient.JoinGuestAsync → POST /api/v2/rooms/guest. The existing server must host this endpoint. An invalid trust anchor fails closed. The default random nickname is editable. Existing enrolled PCs retain their configured server and authenticated room path.
+- Guest reservations are bounded and rate-limited per IP. RoomLobby validates before returning a memory-only bearer. Only room operations, participant sessions and media explicitly accept it. No device registry, legacy ID requests, saved guest credentials or automatic password access. Leaving or heartbeat expiry revokes sessions and removes the guest. Closing attempts a bounded leave.
+- SessionSnapshotSmoke: guest pair, wrong password, legacy denial, consent, connect, leave and expiry. UiAppearanceSmoke --rooms-headless: buttons ready with pinned bootstrap, automatic nickname and no control before joining. Two-PC interactive media and deployment remain separate.
+
+## RB-ROOM-01 — private rooms (local, 2026-12-17)
+
+- MainForm.Rooms is the initial screen. Enroll once through the existing directory and server invitation flow. A registered PC can create or join one private room via /api/v2/rooms/enter, pulse every 10 seconds, request view/control or leave. The server closes an empty room. RoomLobby is in memory (128 rooms, 32 members each, membership expires after 45 seconds without a heartbeat). Restart closes rooms. This is not the AASystem service and uses no Wind credentials.
+- RoomProfile stores an opt-in CurrentUser DPAPI blob next to settings, bound to server URL, certificate pin and device ID. Auto-rejoin checks the original random room identity and never creates a replacement. Leaving disables auto-rejoin. Nicknames are display labels only. An older server needs the new server build; legacy ID connections remain available outside rooms.
+- RoomLobby derives the password verifier outside the state lock with FixedPasswordCredential and rechecks room identity under the lock. Session requests require current co-membership, are manual Pending with server-assigned roomMode, and cannot use the legacy password shortcut. Leave, removal and timeout revoke room sessions. OpaqueSessionRelay requires capture-v1 and caps permissions at 1 (view) or 3 (control subject to target policy); raw input is denied. MainForm requires the encrypted path. Automatic consent is off unless the user explicitly selects a previously verified peer for this visit. It is bound to server, device ID and peer key; it is not persisted. Disconnect existing sessions separately when changing future request settings.
+- Regression: SessionSnapshotSmoke runs the real server on a pinned loopback TLS endpoint and covers refusal, cross-room isolation, access modes, leave and timeout. UiAppearanceSmoke --rooms-headless checks hidden controls, catalogs, roster and session parsing, consent and encrypted persistence. Before deploying, test two PCs with first pairing, trust removal, stop, reconnect, server restart, different DPI and both media routes. No live deployment or active-account migration is part of this change.
+
+## RB-FRAME-02 — client relay scheduling (preview.30, 2026-12-17)
+
+- CaptureLeaseFrameWorker previously waited for the entire relay ACK before even requesting the next proof. CaptureRelayWindow overlaps one GET with one outstanding upload, never two uploads. It waits for the negotiated cadence before each request and the worker also paces actual captures. The worker still awaits the send, checks the original request timestamp and binding before capture and retains all subsequent checks. Pre-Seal pure expiry still drops; uncertain sealed sends remain terminal. Direct mode and the cycle after a slow upload (>=125 ms) do not schedule lookahead. Cancel and drain the pending request on exit.
+- Auto pressure in overlap mode uses the larger of lease plus capture/encode and upload time; serial paths use full elapsed time. This is a load estimate, not measured presentation latency. One half-size retry of the same captured bitmap at JPEG quality 30 follows exhausted Auto encodes, keeping the original identity, byte cap and proof. Fixed modes keep the existing bounds. SessionTransportClient copies ciphertext into one owned prefixed POST body; queue limits still count ciphertext.
+- Desktop downscale uses HALFTONE StretchBlt over the original rectangle; on refusal use the existing full-copy fallback. This is GDI, not DXGI. Owned windows still use PrintWindow. No new server protocol or frame rate negotiation.
+- Regression: PeerDesk.InputFlowSmoke --relay-window covers an offscreen readable bitmap, JPEG bounds, pacing, original proof identity, pending GET and error cleanup. Use a selected HBITMAP, not a temporary bitmap Graphics.GetHdc as source. Simulated delays do not certify a WAN. Repeat on two real machines with direct off/on, monitor offsets and mixed DPI, including concurrent typing, packet delay and shutdown. Compare p95/p99 display gaps, >250 ms gaps, input latency and server memory before rollout.
+
+## RB-FRAME-01 — secure display and capture pacing (2026-12-17)
+
+- Previously ViewerForm polled at 50 ms, copied even duplicate secure JPEGs and decoded on the UI thread. SecureSessionAdapter.ReceiveFrame now notifies only after validation and monotonic publication. Relay/direct wakeups coalesce in QueueFrame; PollOnce serializes decode off the UI thread and publishes the bitmap and input mapping together on the UI thread. The timer still detects terminal events and missed notifications. Only display duplicates omit JPEG bytes. Normal reads keep independent copies.
+- SendFrameAsync fills one exact 28-byte header + JPEG buffer. CaptureLeaseFrameWorker feeds lease-through-upload elapsed time excluding pacing sleep to Auto. Sustained EWMA load above 125% with >96,000 bytes or >25 ms capture/encode can lower quality; promotion requires load <=100% plus existing health checks. These are tuning heuristics, not WAN results. No change to fixed modes, 100 ms frame cadence, 250 ms capture proof or input authority.
+- Regression fixtures: InputFlowSmoke.LatestDisplay (1,3,2,3, duplicate copy isolation, decode lifetime), AdaptiveQualitySmoke (slow cycles and recovery), CaptureSendGuardSmoke (local TLS and direct guard). Pending: real WinForms close/resize during decode and two-machine relay/direct playback; compare unique-frame intervals p50/p95/p99, stalls >250 ms and input latency under identical motion.
+
 ## Local input-flow and appearance build (2026-10-21)
 
 - Input flow is an authenticated extension, not a server change: encrypted control offers/ACKs90/91 and typed failure notices/ACKs92/93, bound to the sharing generation. Only acknowledged peers send channel2 binary batches. Old peers retain single-input fallback. Each batch preserves original commands/sequences/repeats, at most32 events/16KiB; decode and capacity validation complete before atomic publication. Focus loss drops only unsent input and retains an in-flight prefix before the existing releaseAll barrier.

@@ -33,7 +33,7 @@ internal static class Program
         var server=Task.Run(()=>Serve(listener,4));
         string url="https://localhost:"+port;
         string pin=CertPin(cert);
-        var assembly=Assembly.Load("RemoteBridge");
+        var assembly=Assembly.Load("AADesk");
         var profileType=assembly.GetType("PeerDesk.Windows.ServerProfile",true);
         var parse=profileType.GetMethod("Parse",BindingFlags.Public|BindingFlags.Static);
         string profileJson="{\"Version\":1,\"Name\":\"local\",\"RendezvousUrl\":\""+url+"\",\"RelayUrl\":\""+url+"\",\"CertificateSha256\":\""+pin+"\"}";
@@ -58,7 +58,7 @@ internal static class Program
             var receive=transportType.GetMethod("ReceiveAsync");
             var receiveTask=(Task)receive.Invoke(transport,new object[]{descriptor,handler,CancellationToken.None});
             var send=transportType.GetMethod("SendAsync");
-            var sendTask=(Task)send.Invoke(transport,new object[]{descriptor,(byte)1,Cipher,CancellationToken.None});
+            var sendTask=(Task)send.Invoke(transport,new object[]{descriptor,(byte)1,Cipher,CancellationToken.None,null});
             await sendTask.ConfigureAwait(false);
             var arrived=await Task.WhenAny(received.Task,Task.Delay(5000)).ConfigureAwait(false);
             if(arrived!=received.Task||!received.Task.Result) throw new InvalidOperationException("Opaque stream packet did not arrive.");

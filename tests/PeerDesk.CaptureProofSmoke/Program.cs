@@ -41,6 +41,20 @@ const string capsJson="{\"generation\":7,\"minFrameIntervalMs\":100,\"inputLease
 Check(MediaWire.ParseCaptureLeaseCapabilitiesJson(capsJson+"}").CaptureLeased,"raw capture caps accepted");
 Check(Throws(()=>MediaWire.ParseCaptureLeaseCapabilitiesJson(capsJson+",\"captureLeaseMs\":250}")),"duplicate raw caps key rejected");
 Check(Throws(()=>MediaWire.ParseCaptureLeaseCapabilitiesJson(capsJson.Replace("{\"generation\":7","{\"generation\":9,\"generation\":7")+"}")),"duplicate last-wins caps generation rejected");
+var fastCaps=Caps();fastCaps["minFrameIntervalMs"]=34;
+Check(Throws(()=>MediaWire.ParseCapabilities(fastCaps)),"fast cadence without negotiation rejected");
+fastCaps["screenCadenceVersion"]=1;
+Check(MediaWire.ParseCapabilities(fastCaps).CaptureLeased,"fast cadence requires strict proofs");
+fastCaps["minFrameIntervalMs"]=17;
+Check(Throws(()=>MediaWire.ParseCapabilities(fastCaps)),"unsupported cadence rejected");
+var spec=new Dictionary<string,object>{{"sessionId",new string('a',32)},{"initiatorDeviceId","i"},{"targetDeviceId","t"},{"transportEpoch",new string('b',32)},{"sharingGeneration",7L},{"permissionBits",1L},{"permissionRevision",1L},{"geometryVersion",1L},{"captureLeaseVersion",1L},{"captureLeaseMs",250L},{"minFrameIntervalMs",34L},{"transportKeepaliveVersion",1L}};
+Check(Throws(()=>SessionTransportClient.ParseDescriptorValues(spec)),"strict descriptor cannot silently accelerate");
+spec["screenCadenceVersion"]=1L;
+Check(SessionTransportClient.ParseDescriptorValues(spec).IsStrictCaptureV1,"fast descriptor still requires strict guard");
+spec["captureLeaseMs"]=500L;
+Check(Throws(()=>SessionTransportClient.ParseDescriptorValues(spec)),"invalid proof lifetime rejected");
+Check(MediaSharingSession.SecureInterval(true,30)==34&&MediaSharingSession.SecureInterval(false,30)==67,"relay fallback bounded");
+Check(MediaSharingSession.SecureInterval(true,10)==100&&MediaSharingSession.SecureInterval(true,15)==67,"user caps enforced");
 // old optimized100ms input lease unchanged
 Check(MediaWire.MaxInputLeaseMs==100&&MediaWire.CaptureLeaseMs==250&&MediaWire.MinFrameIntervalFloorMs==100,"input100 capture250 cadence100 constants");
 // proof expiry and binding

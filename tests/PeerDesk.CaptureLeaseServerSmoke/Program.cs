@@ -98,6 +98,24 @@ try
     const string Cfg = """{"permissionBits":15,"permissionRevision":1,"geometryVersion":1}""";
     int passed = 0; void Pass(bool ok, string m) { Require(ok, m); passed++; }
 
+    // New cadence requires both endpoints. A single offer never changes the strict v1 descriptor.
+    const string StrictOffer="""{"enabled":true,"statefulInputVersion":1,"mediaOptimizationVersion":1,"captureLeaseVersion":1}""";
+    var extra=new SessionState {SessionId="s2",InitiatorDeviceId="initiator",TargetDeviceId="target",Status=SessionStatus.Connected,ViewerCadenceV1=true};
+    sessions["s2"]=extra;
+    var share2=Sharing.Replace("s1","s2");
+    var single=await Send(target,HttpMethod.Post,share2,StrictOffer);
+    Pass(single.Item2.GetProperty("minFrameIntervalMs").GetInt32()==100,"one-sided cadence negotiation");
+    target.DefaultRequestHeaders.Add("X-PeerDesk-Cadence","1");
+    var fast=await Send(target,HttpMethod.Post,share2,StrictOffer);
+    Pass(fast.Item2.GetProperty("minFrameIntervalMs").GetInt32()==34&&fast.Item2.GetProperty("screenCadenceVersion").GetInt32()==1,"dual offer");
+    Pass(extra.Media.FrameIntervalMs==100,"raw media unchanged");
+    var fastDesc=await Send(target,HttpMethod.Post,Configure.Replace("s1","s2"),Cfg);
+    Pass(fastDesc.Item2.GetProperty("minFrameIntervalMs").GetInt32()==34&&fastDesc.Item2.GetProperty("screenCadenceVersion").GetInt32()==1,"fast descriptor");
+    var normalLease=await Send(target,HttpMethod.Get,Lease.Replace("s1","s2"));
+    Pass(normalLease.Item2.GetProperty("leaseMs").GetInt32()==250,"lease unchanged");
+    target.DefaultRequestHeaders.Remove("X-PeerDesk-Cadence");
+    sessions.TryRemove("s2",out _);
+
     // Inactive share: no capture authority.
     Pass((await Send(target, HttpMethod.Get, Lease)).Item1 != HttpStatusCode.OK, "inactive share granted capture lease");
 

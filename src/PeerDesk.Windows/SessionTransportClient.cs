@@ -42,7 +42,11 @@ namespace PeerDesk.Windows
         public int CaptureLeaseMs { get; private set; }
         public int MinFrameIntervalMs { get; private set; }
         public int TransportKeepaliveVersion { get; private set; }
-        public bool IsStrictCaptureV1 { get { return CaptureLeaseVersion==1&&CaptureLeaseMs==250&&MinFrameIntervalMs==100&&TransportKeepaliveVersion==1; } }
+        public bool ScreenCadenceV1 { get; private set; }
+        internal static SessionTransportDescriptor Accelerated(string sid,string initiator,string target,string epoch,long generation,int bits,int revision,int geometry){
+            return new SessionTransportDescriptor(sid,initiator,target,epoch,generation,bits,revision,geometry,1,250,34,1){ScreenCadenceV1=true};
+        }
+        public bool IsStrictCaptureV1 { get { return CaptureLeaseVersion==1&&CaptureLeaseMs==250&&MinFrameIntervalMs==(ScreenCadenceV1?34:100)&&TransportKeepaliveVersion==1; } }
     }
 
     internal sealed class OpaquePacketHttpException : InvalidOperationException
@@ -130,28 +134,29 @@ namespace PeerDesk.Windows
             {
                 if(queuedPackets>=32 || queuedBytes+ciphertext.Length>2*1024*1024)
                 { Fault(); throw new InvalidOperationException("Opaque send queue is full; a new authorized epoch is required."); }
-                var copy=(byte[])ciphertext.Clone();
-                queuedPackets++; queuedBytes+=copy.Length;
+                // Take ownership once, already in wire layout. Queue accounting remains ciphertext-only.
+                var body=new byte[ciphertext.Length+1];
+                body[0]=channel; Buffer.BlockCopy(ciphertext,0,body,1,ciphertext.Length);
+                queuedPackets++; queuedBytes+=ciphertext.Length;
                 Task previous=sendTail;
-                Task next=SendAfter(previous,descriptor,channel,copy,ct,guard);
+                Task next=SendAfter(previous,descriptor,body,ct,guard);
                 sendTail=next;
                 return next;
             }
         }
 
-        private async Task SendAfter(Task previous,SessionTransportDescriptor descriptor,byte channel,byte[] ciphertext,CancellationToken ct,Action guard)
+        private async Task SendAfter(Task previous,SessionTransportDescriptor descriptor,byte[] body,CancellationToken ct,Action guard)
         {
             try
             {
                 await previous.ConfigureAwait(false);
                 EnsureUsable(ct); ValidateDescriptorIdentity(descriptor);
                 if(guard!=null) guard();
-                var body=new byte[ciphertext.Length+1]; body[0]=channel; Buffer.BlockCopy(ciphertext,0,body,1,ciphertext.Length);
                 await Task.Run(() => SendRequest("POST",Path("/opaque/packet")+"?epoch="+descriptor.TransportEpoch,body,0,10000,ct,202,guard),CancellationToken.None).ConfigureAwait(false);
                 EnsureUsable(ct);
             }
             catch { Fault(); throw; }
-            finally { lock(sendQueueLock) { queuedPackets--; queuedBytes-=ciphertext.Length; } }
+            finally { lock(sendQueueLock) { queuedPackets--; queuedBytes-=body.Length-1; } }
         }
 
         public Task ReceiveAsync(SessionTransportDescriptor descriptor,Func<byte,byte[],Task> handler,CancellationToken cancellationToken)
@@ -405,15 +410,17 @@ namespace PeerDesk.Windows
             return ParseDescriptorValues(values);
         }
 
-        // Exactly the legacy 8 fields, or the legacy 8 plus all four strict capture v1 fields with exact values (12 total).
+        // Exactly the legacy 8 fields, or the legacy 8 plus all four strict capture v1 fields with exact values (12 total), or explicitly negotiated cadence (13).
         internal static SessionTransportDescriptor ParseDescriptorValues(Dictionary<string,object> values)
         {
-            bool strict=values.Count==12;
+            bool accelerated=values.Count==13 && NumberValue(values,"screenCadenceVersion")==1;
+            if(!accelerated&&values.ContainsKey("screenCadenceVersion"))throw new InvalidDataException("Invalid screen cadence.");
+            bool strict=values.Count==12||accelerated;
             if(values.Count!=8&&!strict) throw new InvalidDataException("Opaque descriptor has missing or extra fields.");
             if(!strict&&(values.ContainsKey("captureLeaseVersion")||values.ContainsKey("captureLeaseMs")||values.ContainsKey("minFrameIntervalMs")||values.ContainsKey("transportKeepaliveVersion")))
                 throw new InvalidDataException("Opaque descriptor has partial capture fields.");
             if(strict&&(NumberValue(values,"captureLeaseVersion")!=1||NumberValue(values,"captureLeaseMs")!=250||
-                NumberValue(values,"minFrameIntervalMs")!=100||NumberValue(values,"transportKeepaliveVersion")!=1))
+                NumberValue(values,"minFrameIntervalMs")!=(accelerated?34:100)||NumberValue(values,"transportKeepaliveVersion")!=1))
                 throw new InvalidDataException("Opaque descriptor capture v1 values are invalid.");
             string sid=StringValue(values,"sessionId"), initiator=StringValue(values,"initiatorDeviceId"),
                 target=StringValue(values,"targetDeviceId"), epoch=StringValue(values,"transportEpoch");
@@ -425,6 +432,7 @@ namespace PeerDesk.Windows
                 epoch.Length!=32||!Regex.IsMatch(epoch,"^[0-9a-f]{32}$")||generation<=0||bits<1||bits>31||(bits&1)==0||
                 rev<=0||rev>Int32.MaxValue||geo<=0||geo>Int32.MaxValue)
                 throw new InvalidDataException("Opaque descriptor values are invalid.");
+            if(accelerated)return SessionTransportDescriptor.Accelerated(sid,initiator,target,epoch,generation,(int)bits,(int)rev,(int)geo);
             return strict
                 ? new SessionTransportDescriptor(sid,initiator,target,epoch,generation,(int)bits,(int)rev,(int)geo,1,250,100,1)
                 : new SessionTransportDescriptor(sid,initiator,target,epoch,generation,(int)bits,(int)rev,(int)geo);
@@ -468,7 +476,7 @@ namespace PeerDesk.Windows
             }
             private static bool IsKnown(string key)
             { return key=="sessionId"||key=="initiatorDeviceId"||key=="targetDeviceId"||key=="transportEpoch"||key=="sharingGeneration"||key=="permissionBits"||key=="permissionRevision"||key=="geometryVersion"||
-                key=="captureLeaseVersion"||key=="captureLeaseMs"||key=="minFrameIntervalMs"||key=="transportKeepaliveVersion"; }
+                key=="screenCadenceVersion"||key=="captureLeaseVersion"||key=="captureLeaseMs"||key=="minFrameIntervalMs"||key=="transportKeepaliveVersion"; }
             private long ReadInteger()
             {
                 int start=position;

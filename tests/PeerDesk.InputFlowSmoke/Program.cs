@@ -272,6 +272,35 @@ internal static class Program
             Check(expired&&callbacks==1&&f.Adapter.Ready&&f.Adapter.Failure==null,(batch?"batch":"oldpeer single")+" original age expiry checked after gate and before Seal without transport or epoch consumption");
         }
     }
+    static void LatestDisplay()
+    {
+        using(var f=new Fixture())
+        using(var bmp=new System.Drawing.Bitmap(64,48))
+        using(var stream=new MemoryStream())
+        {
+            Set(f.Adapter,"initiator",true);
+            bmp.Save(stream,System.Drawing.Imaging.ImageFormat.Jpeg);
+            byte[] jpeg=stream.ToArray();
+            int wakes=0;
+            f.Adapter.FrameAvailable+=()=>wakes++;
+            foreach(long seq in new long[]{1,3,2,3})
+            using(var packet=new MemoryStream())
+            using(var writer=new BinaryWriter(packet)){
+                writer.Write(f.Descriptor.SharingGeneration);writer.Write(seq);
+                writer.Write(64);writer.Write(48);writer.Write(jpeg.Length);writer.Write(jpeg);
+                Call(f.Adapter,"ReceiveFrame",packet.ToArray());
+            }
+            var latest=f.Adapter.ReadLatestAsync(CancellationToken.None,0,0,true).GetAwaiter().GetResult();
+            Check(wakes==2&&latest.Sequence==3&&latest.Jpeg.SequenceEqual(jpeg),"wake only on forward publication");
+            var duplicate=f.Adapter.ReadLatestAsync(CancellationToken.None,latest.Generation,3,true).GetAwaiter().GetResult();
+            Check(duplicate.IsDuplicate&&duplicate.Jpeg==null,"no display JPEG copy on duplicate");
+            latest.Jpeg[0]=0;
+            var full=f.Adapter.GetFrameAsync(CancellationToken.None,latest.Generation,3).GetAwaiter().GetResult();
+            Check(full.IsDuplicate&&full.Jpeg.SequenceEqual(jpeg),"ordinary reads retain independent bytes");
+            using(var image=(System.Drawing.Bitmap)typeof(ViewerForm).GetMethod("DecodeFrame",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{full}))
+                Check(image.Width==64&&image.Height==48,"decoded bitmap survives stream disposal");
+        }
+    }
     [System.STAThread]
     static int Main(string[] args)
     {
@@ -279,7 +308,91 @@ internal static class Program
         try
         {
             if(args.Contains("--tls-first")){TlsFlow.Run(true);return 0;} if(args.Contains("--tls-flow")){TlsFlow.Run();return 0;}
-            LegacyReceiveAndRepeat();BoundsReplayAndRelease();AuthorityAndExpiry();BatchCodec();BatchReceiveAtomic();NegotiationAndFailure();GateExpiry();LocalReasonFirstFailure();
+            if(args.Contains("--relay-window")){
+                RelayWindowChecks.Images(Check);
+                RelayWindowChecks.Run(Check).GetAwaiter().GetResult();
+                Console.WriteLine("RELAY_WINDOW_PASS checks="+checks);return 0;
+            }
+            if(args.Contains("--video")){
+                using(var resource=typeof(VideoCodec).Assembly.GetManifestResourceStream(VideoCodec.ResourceName))
+                    Check(resource!=null&&resource.Length>0,"embedded x64 video resource");
+                Check(VideoCodec.Available,"pinned x64 video library");
+                using(var f=new Fixture()){
+                    Set(f.Adapter,"capsOfferSent",1);
+                    Check(Reject(()=>Call(f.Adapter,"ReceiveInputControl",Control(91,4))),"no video ACK without offer");
+                    Set(f.Adapter,"videoOffered",4);
+                    Call(f.Adapter,"ReceiveInputControl",Control(91,6));
+                    Check(f.Adapter.VideoSending,"negotiated motion");
+                    Call(f.Adapter,"ReceiveInputControl",Control(94,0));
+                    Check(!f.Adapter.VideoSending,"decoder stop selects JPEG");
+                }
+                foreach(int w in new[]{1280,1920}){
+                    int h=w*9/16;
+                    using(var receiver=new Fixture())
+                    using(var enc=new VideoCodec(true))
+                    using(var dec=new VideoCodec(false))
+                    using(var image=new System.Drawing.Bitmap(w,h)){
+                        Set(receiver.Adapter,"initiator",true);
+                        Set(receiver.Adapter,"videoHistory",new Queue<FramePacket>());
+                        Set(receiver.Adapter,"descriptor",SessionTransportDescriptor.Accelerated("flow-smoke","initiator","target","epoch",7,3,1,1));
+                        Check(enc.Open(w,h),"encoder "+enc.Status.ToString("X"));
+                        Check(dec.Open(w,h),"decoder "+dec.Status.ToString("X"));
+                        int first=0,last=0;
+                        for(int i=0;i<8;i++){
+                            using(var g=System.Drawing.Graphics.FromImage(image)){
+                                g.Clear(System.Drawing.Color.Navy);
+                                g.FillRectangle(System.Drawing.Brushes.White,i*32,20,100,120);
+                            }
+                            byte[] data=enc.Encode(image,524000);
+                            if(data==null)throw new Exception("encode "+enc.Status.ToString("X"));
+                            if(i==0){
+                                first=data.Length;
+                                Check(VideoCodec.ValidStream(data,w,h,true)&&!VideoCodec.ValidStream(data,w-16,h,true),"bounded baseline SPS "+BitConverter.ToString(data,0,20));
+                            }
+                            last=data.Length;
+                            using(var stream=new MemoryStream())
+                            using(var writer=new BinaryWriter(stream)){
+                                writer.Write(7L);writer.Write((long)i+1);writer.Write(w);writer.Write(h);
+                                writer.Write(-(i==0?2000000:1000000)-data.Length);writer.Write(data);
+                                if(i==0){
+                                    Check(Reject(()=>Call(receiver.Adapter,"ReceiveFrame",stream.ToArray())),"reject unnegotiated video");
+                                    Set(receiver.Adapter,"localAckedCaps",4);
+                                }
+                                Call(receiver.Adapter,"ReceiveFrame",stream.ToArray());
+                            }
+                            if(i==3){
+                                var head=receiver.Adapter.ReadLatestAsync(CancellationToken.None,7,0,true).GetAwaiter().GetResult();
+                                Check(head.Sequence==1&&head.VideoStart&&head.MoreVideo,"coalesced wake retains IDR");
+                            }
+                            var f=receiver.Adapter.ReadLatestAsync(CancellationToken.None,7,i,true).GetAwaiter().GetResult();
+                            if(!f.Video||f.Sequence!=i+1)throw new Exception("video order");
+                            using(var result=dec.Decode(f.Jpeg,w,h)){
+                                if(result==null)throw new Exception("decode "+dec.Status.ToString("X"));
+                                if(result.GetPixel(i*32+90,60).R<190||result.GetPixel(w-1,h-1).B<70)throw new Exception("pixel mismatch "+i);
+                            }
+                        }
+                        Check(last<first,"motion "+w+" first="+first+" last="+last);
+                    }
+                }
+                return 0;
+            }
+            Check(ViewerForm.FpsCaption(60,2000)=="30 FPS"&&ViewerForm.FpsCaption(0,5000)=="0 FPS","plain rolling FPS");
+            Check(ViewerForm.ShellShortcut(91,false,false,false)&&ViewerForm.ShellShortcut(92,false,false,false),"both Windows keys");
+            Check(ViewerForm.ShellShortcut(9,true,false,false)&&ViewerForm.ShellShortcut(27,false,true,false)&&!ViewerForm.ShellShortcut(9,false,false,false),"only shell shortcut variants");
+            Check(!ViewerForm.ShellShortcut(65,true,true,false)&&!ViewerForm.ShellShortcut(46,true,true,false),"ordinary letters and secure attention excluded");
+            var typed=ViewerForm.ComposedInput("한글 ABC ㄱㅏ 123");
+            for(int i=0;i<typed.Length;i++){typed[i].Generation=7;typed[i].Sequence=i+1;}
+            Check(string.Concat(Decode(Encode(typed)).Select(c=>c.Text))=="한글 ABC ㄱㅏ 123","Hangul and ASCII Unicode batch roundtrip");
+            Check(ViewerForm.ComposedInput("\r")==null&&ViewerForm.ComposedInput("😀")==null&&ViewerForm.ComposedInput(new string('a',17))==null,"reject unsupported characters and overflow");
+            Check(ViewerForm.PhysicalKey(16,0x360000)==161&&ViewerForm.PhysicalKey(16,0x2A0000)==160&&ViewerForm.PhysicalKey(17,0x11D0000)==163&&ViewerForm.PhysicalKey(18,0x1380000)==165,"right and left modifier mapping");
+            foreach(int width in new[]{1,1280,1920,3840}){
+                var rect=new System.Drawing.Rectangle(71,23,width,width);
+                Check(Enumerable.Range(0,width).All(i=>{
+                    var p=new System.Drawing.Point(i+71,i+23);
+                    return (long)InputSafety.PixelCenter(i,width)*width/65536==i&&(ViewerForm.ScaleX(p,rect)*(width-1)+32767)/65535==i&&(ViewerForm.ScaleY(p,rect)*(width-1)+32767)/65535==i;
+                }),"pixel mapping all positions "+width);
+            }
+            LatestDisplay();LegacyReceiveAndRepeat();BoundsReplayAndRelease();AuthorityAndExpiry();BatchCodec();BatchReceiveAtomic();NegotiationAndFailure();GateExpiry();LocalReasonFirstFailure();
             Console.WriteLine("INPUT_FLOW_SMOKE_PASS checks="+checks+" elapsedMs="+sw.ElapsedMilliseconds+" synthetic=true nativeInput=false encryptedTransport=false");
             return 0;
         }

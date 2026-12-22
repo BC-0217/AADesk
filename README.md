@@ -1,10 +1,14 @@
-# RemoteBridge — 리모트브리지
+# AADesk — Anywhere Access Desktop
 
-> **Current preview: [v0.1.0-preview.28](https://github.com/BC-0217/RemoteBridge/releases/tag/v0.1.0-preview.28).** Seven UI languages, instant light/dark mode, a separate settings window, softer buttons and negotiated input batching. See [release notes](docs/RELEASE_NOTES_v0.1.0-preview.28.md). This is **not a production release or a guarantee that every screen-sharing disconnect is fixed**.
+An AASystem product. Previously published releases retain the original `RemoteBridge.exe` name.
+
+> **Current preview: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [Full changes since preview.28](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · Not a stable release.
+
+**Rooms:** Open the third tab on both PCs. Create a room on one PC and join with the same name and password (8–128 characters) on the other. Select a participant and request viewing or control. Joining is not consent. Guest access requires a compatible server. See **☰ → About** for the version.
 
 **Windows remote screen sharing and control, with servers you manage.**
 
-[한국어 설명](README.ko.md) · [Download preview](https://github.com/BC-0217/RemoteBridge/releases) · [Server setup](docs/SERVER_SETUP.md) · [Security](SECURITY.md) · [Known issues & verification](docs/VERIFICATION.md)
+[한국어 설명](README.ko.md) · [Download preview](https://github.com/BC-0217/AADesk/releases) · [Server setup](docs/SERVER_SETUP.md) · [Security](SECURITY.md) · [Known issues & verification](docs/VERIFICATION.md)
 
 > **Early preview — not production-ready.** Use only on authorized computers. Default-on peer-verified encryption requires both updated clients and a compatible v2 server; explicitly selected legacy mode remains server-readable. Opt-in direct screen transport, explicit text/file transfer and signed candidate-update verification have separately scoped tests. No live server was changed for this release. See [features and boundaries](docs/PHASE27_FEATURES.md) and [verification](docs/VERIFICATION.md).
 
@@ -12,7 +16,7 @@ Open **☰ → Settings** for PC access, server and display preferences. Choose 
 
 ## What it does
 
-- Standalone Windows client: distribute **RemoteBridge.exe**, without your settings or keys.
+- Standalone Windows client: distribute **AADesk.exe**, without your settings or keys.
 - Server creator configures an HTTPS server and creates a **server ID + server PW**.
 - Friends join that server using the shared server ID/PW, then connect to each other's **PC IDs**.
 - Server-issued 10-digit PC ID; visible 9-letter mixed-case temporary PW that changes on restart, hourly, and after a temporary-password connection.
@@ -22,7 +26,7 @@ Open **☰ → Settings** for PC access, server and display preferences. Choose 
 - Mouse hold/drag/release, wheel, key down/up and Ctrl/Shift/Alt combinations; stop sharing at the target or close the viewer to end a session.
 - Recent successfully connected **peer IDs**, newest first; double-click to fill an ID. No passwords in history.
 - Remembers server inputs with Windows DPAPI for the current account.
-- Original bounded JPEG-over-HTTPS relay, with explicit optimized mode up to **20fps**; legacy peers remain up to10fps. The new strict E2EE capture-v1 candidate is capped at10fps. Real throughput is lower and depends on the network/PC.
+- Negotiated encrypted screen cadence (34 ms direct / 67 ms relay minimum intervals), optional x64 Media Foundation H.264, lossless still refinement within budget and JPEG fallback. Legacy strict peers keep 100 ms. Not a guaranteed frame rate.
 
 ## Requirements
 
@@ -37,7 +41,7 @@ An EXE-only download is **not a self-contained .NET runtime installer**. The app
 
 ## Quick start: join a friend's server
 
-1. Download `RemoteBridge.exe` from [Releases](https://github.com/BC-0217/RemoteBridge/releases).
+1. Download `AADesk.exe` from [Releases](https://github.com/BC-0217/AADesk/releases).
 2. Ask the **server owner** for the **server ID and server PW**.
 3. Open **☰ → Settings → Server Settings → Join the Server** and enter those two values.
 4. After registration, the home page displays **your PC ID and temporary PW**.
@@ -54,7 +58,7 @@ Open **☰ → Settings → PC Access Settings** and set a fixed password. This 
 
 ## Own a server
 
-Read [SERVER_SETUP.md](docs/SERVER_SETUP.md) before opening ports. **서버 만들기** configures an existing RemoteBridge server; it does not create an AWS account or install a server automatically.
+Read [SERVER_SETUP.md](docs/SERVER_SETUP.md) before opening ports. **서버 만들기** configures an existing AADesk (RemoteBridge) server; it does not create an AWS account or install a server automatically.
 
 Server address, certificate fingerprint, owner key, server ID/PW and PC ID/PW are different things. Their sources and purpose are explained in the setup guide.
 
@@ -65,13 +69,17 @@ Server address, certificate fingerprint, owner key, server ID/PW and PC ID/PW ar
 On a Windows development machine with the prerequisites:
 
 ```powershell
-dotnet build PeerDesk.slnx -c Release --artifacts-path artifacts/build/local
+# Full Windows build: VS 2022 Community C++ x64 tools and Windows SDK
+.\tools\Build-Video.cmd artifacts\native
+if ($LASTEXITCODE) { throw "Codec build failed" }
+dotnet build src/PeerDesk.Windows -c Release --artifacts-path artifacts/build/local -p:VideoCodecPath="$pwd/artifacts/native/PeerDesk.Video.dll"
+# Omit VideoCodecPath for a JPEG-only build.
 ```
 
 Client output:
 
 ```text
-artifacts/build/local/bin/PeerDesk.Windows/release/RemoteBridge.exe
+artifacts/build/local/bin/PeerDesk.Windows/release/AADesk.exe
 ```
 
 Publish a framework-dependent Linux server:
@@ -80,7 +88,7 @@ Publish a framework-dependent Linux server:
 dotnet publish src/PeerDesk.Server/PeerDesk.Server.csproj -c Release -r linux-x64 --self-contained false -o artifacts/publish/linux-x64
 ```
 
-Internal project/namespace names remain `PeerDesk.*` for compatibility; the product and executable are **RemoteBridge**.
+Internal project/namespace names remain `PeerDesk.*` for compatibility; the product and executable are **AADesk**.
 
 ## Verification and limitations
 

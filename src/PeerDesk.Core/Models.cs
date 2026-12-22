@@ -15,7 +15,11 @@ public record SessionResponse(
     string AuthorizationKind = AuthorizationKinds.Manual,
     long AuthorizationRevision = 0,
     string? RuntimeEpoch = null,
-    bool AutoApprovalEligible = false);
+    bool AutoApprovalEligible = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RoomMode { get; init; }
+}
 
 public static class AuthorizationKinds
 {

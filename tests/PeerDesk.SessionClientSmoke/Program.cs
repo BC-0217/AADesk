@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Web.Script.Serialization;
 class Program {
  static int Main(){
- var a=Assembly.Load("RemoteBridge");var t=a.GetType("PeerDesk.Windows.ControlPlaneClient",true);
+ var a=Assembly.Load("AADesk");var t=a.GetType("PeerDesk.Windows.ControlPlaneClient",true);
  var obj=System.Runtime.Serialization.FormatterServices.GetUninitializedObject(t);
  t.GetField("json",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(obj,new JavaScriptSerializer {MaxJsonLength=65536});
  var parse=t.GetMethod("ParseSessionList",BindingFlags.NonPublic|BindingFlags.Instance);

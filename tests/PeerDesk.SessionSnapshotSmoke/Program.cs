@@ -136,6 +136,70 @@ try
     using (var pend = await client.SendAsync(Req(HttpMethod.Get, "/api/v1/sessions/pending", b.BearerToken)))
         Check(pend.StatusCode == HttpStatusCode.OK && (await pend.Content.ReadFromJsonAsync<SessionListResponse>())?.Sessions is { Count: 0 }, "/pending compatibility");
 
+    const string rooms="/api/v2/rooms/";
+    const string roomPassword="test-room-2026";
+    object Entry(string nick,bool create=false,string password=roomPassword,string? expectedId=null) =>
+        new {name="우리집",nickname=nick,password,create,expectedId};
+    async Task<int> Code(string path,string? token,object body){
+        using var response=await client.SendAsync(Req(HttpMethod.Post,path,token,body));
+        return (int)response.StatusCode;
+    }
+    Check(await Code(rooms+"enter",null,Entry("가",true))==401,"room requires enrolled device");
+    var created=await Post<System.Text.Json.JsonElement>(rooms+"enter",a.BearerToken,Entry("사무실",true));
+    string roomId=created.GetProperty("roomId").GetString()!;
+    Check(created.GetProperty("peers").GetArrayLength()==1&&!created.ToString().Contains(roomPassword),"only self, no room password");
+    Check(await Code(rooms+"enter",b.BearerToken,Entry("노트북",false,"wrong-000"))==403,"wrong room password");
+    Check(await Code(rooms+"enter",b.BearerToken,Entry("사무실"))==409,"nickname collision");
+    Check(await Code(rooms+"enter",b.BearerToken,Entry("노트북",false,roomPassword,new string('B',32)))==403,"reject stale room identity");
+    Check(await Code(rooms+"enter",b.BearerToken,Entry("노트북"))==200,"room joined");
+    var roster=await Post<System.Text.Json.JsonElement>(rooms+"pulse",a.BearerToken,new{roomId});
+    Check(roster.GetProperty("peers").GetArrayLength()==2,"roster heartbeat");
+    Check(await Code(rooms+"pulse",c.BearerToken,new{roomId})==403,"outsider cannot enumerate");
+    var view=new{roomId,target=b.DeviceId,mode="view"};
+    Check(await Code(rooms+"request",c.BearerToken,view)==403,"outsider cannot connect");
+    var other=await Post<System.Text.Json.JsonElement>(rooms+"enter",c.BearerToken,new{name="다른방",nickname="타인",password=roomPassword,create=true});
+    Check(await Code(rooms+"request",c.BearerToken,view)==403,"different room cannot use another ticket");
+    Check(await Code(rooms+"request",c.BearerToken,new{roomId=other.GetProperty("roomId").GetString(),target=b.DeviceId,mode="control"})==403,"no cross-room control");
+    Check(await Code("/api/v1/sessions/request",a.BearerToken,new SessionRequest(b.DeviceId))==403,"no legacy room bypass");
+    var request=await Post<SessionResponse>(rooms+"request",a.BearerToken,view);
+    Check(request.RoomMode=="view"&&!request.AutoApprovalEligible&&request.Status=="Pending","room password never authorizes control");
+    string roomSession=request.SessionId;
+    Check(await Code("/api/v1/sessions/decision",b.BearerToken,new DecisionRequest(roomSession,true))==200,"manual approval");
+    Check(await Code("/api/v1/sessions/connect",a.BearerToken,new ConnectRequest(roomSession))==200,"connect approved view");
+    string route="/api/v1/sessions/"+roomSession;
+    Check(await Code(route+"/sharing",b.BearerToken,new{enabled=true})==403,"no legacy screen fallback");
+    Check(await Code(route+"/sharing",b.BearerToken,new{enabled=true,statefulInputVersion=1,mediaOptimizationVersion=1,captureLeaseVersion=1})==200,"strict screen enabled");
+    string configure="/api/v2/sessions/"+roomSession+"/opaque/configure";
+    Check(await Code(configure,b.BearerToken,new{permissionBits=3,permissionRevision=1,geometryVersion=1})==403,"view cannot grant control");
+    Check(await Code(configure,b.BearerToken,new{permissionBits=1,permissionRevision=1,geometryVersion=1})==200,"view-only descriptor");
+    Check(await Code(route+"/input",a.BearerToken,new{})==403,"no legacy input");
+    Check(await Code(rooms+"leave",b.BearerToken,new{roomId})==200,"leave");
+    Check((await Snapshot(a.BearerToken)).sessions!.Any(x=>x.SessionId==roomSession&&x.Status=="Revoked"),"leave revokes connected session");
+    Check(await Code(rooms+"enter",b.BearerToken,Entry("노트북"))==200,"rejoin");
+    var control=await Post<SessionResponse>(rooms+"request",a.BearerToken,new{roomId,target=b.DeviceId,mode="control"});
+    Check(control.RoomMode=="control"&&control.Status=="Pending","control requires fresh approval");
+    clock.Advance(TimeSpan.FromSeconds(46));
+    Check(await Code(rooms+"pulse",a.BearerToken,new{roomId})==403,"heartbeat cannot revive expired room");
+    Check((await Snapshot(b.BearerToken)).sessions!.Any(x=>x.SessionId==control.SessionId&&x.Status=="Revoked"),"timeout revokes pending session");
+
+    // No enrollment or invitation; room bearer never grants a device API.
+    var host=await Post<System.Text.Json.JsonElement>(rooms+"guest",null,Entry("PC-111111",true));
+    string guestRoom=host.GetProperty("roomId").GetString()!, hostToken=host.GetProperty("bearerToken").GetString()!;
+    Check(await Code(rooms+"guest",null,Entry("PC-222222",false,"incorrect"))==403,"guest password rejected");
+    var visitor=await Post<System.Text.Json.JsonElement>(rooms+"guest",null,Entry("PC-222222"));
+    string visitorToken=visitor.GetProperty("bearerToken").GetString()!;
+    Check(visitor.GetProperty("peers").GetArrayLength()==2&&!visitor.ToString().Contains(hostToken),"guest roster isolated");
+    Check(await Code("/api/v1/sessions/request",visitorToken,new SessionRequest(a.DeviceId))==401,"guest cannot request legacy session");
+    Check(await Code(rooms+"enter",visitorToken,Entry("PC-222222"))==401,"guest not enrolled");
+    var pending=await Post<SessionResponse>(rooms+"request",visitorToken,new{roomId=guestRoom,target=host.GetProperty("deviceId").GetString(),mode="control"});
+    Check(pending.Status=="Pending"&&!pending.AutoApprovalEligible,"guest approval required");
+    Check(await Code("/api/v1/sessions/decision",hostToken,new DecisionRequest(pending.SessionId,true))==200,"guest manual approval");
+    Check(await Code("/api/v1/sessions/connect",visitorToken,new ConnectRequest(pending.SessionId))==200,"guest connect");
+    Check(await Code(rooms+"leave",visitorToken,new{roomId=guestRoom})==200,"guest leave");
+    Check((await Snapshot(visitorToken)).status==HttpStatusCode.Unauthorized,"guest bearer invalid after leave");
+    Check((await Snapshot(hostToken)).sessions!.Any(x=>x.SessionId==pending.SessionId&&x.Status=="Revoked"),"guest leave ends session");
+    clock.Advance(TimeSpan.FromSeconds(46));
+    Check((await Snapshot(hostToken)).status==HttpStatusCode.Unauthorized,"guest expires");
     // Per-device rate guard: 60 ops per 60 s window, then 429 (clock frozen).
     clock.Advance(TimeSpan.FromSeconds(120));
     int okCount = 0;

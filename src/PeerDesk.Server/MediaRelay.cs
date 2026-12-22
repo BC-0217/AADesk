@@ -18,6 +18,7 @@ namespace PeerDesk.Server;
 public sealed class MediaState
 {
     public const int MinFrameIntervalMs = 100;
+    public const int DirectCadenceMs = 34;
     public const int MaxInputDrain = 32;
     public const int MaxInputQueue = 32;
     public const int StatefulInputVersion1 = 1;
@@ -241,7 +242,7 @@ public static class MediaRelay
             if(req.CaptureLeaseVersion.ValueKind != JsonValueKind.Undefined && (req.CaptureLeaseVersion.ValueKind != JsonValueKind.Number || !req.CaptureLeaseVersion.TryGetInt32(out captureVersion) || captureVersion is not (0 or MediaState.CaptureLeaseVersion1))) return Results.BadRequest();
             if(captureVersion == 1 && mediaVersion != 1) return Results.BadRequest();
 
-            long generation; int grantedVersion = 0;
+            long generation; int grantedVersion = 0; bool accelerated=false;
             lock (gate)
             {
                 cleanExpired();
@@ -251,10 +252,18 @@ public static class MediaRelay
                     return Results.Conflict();
                 if (session.TargetDeviceId != deviceId)
                     return Results.StatusCode(403);
+                if(req.Enabled&&session.RoomMode!=null&&captureVersion!=1)return Results.StatusCode(403);
                 generation = req.Enabled ? session.Media.StartSharing(statefulVersion, mediaVersion, captureVersion) : session.Media.StopSharing(req.StopReason ?? "error");
                 grantedVersion = session.Media.StatefulInputVersion;
+                // Only the encrypted session can use the new cadence. Raw frame limits stay intact.
+                accelerated=session.SecureCadenceV1=req.Enabled && grantedVersion==1 && mediaVersion==1 &&
+                    captureVersion==1 && session.ViewerCadenceV1 && ctx.Request.Headers["X-PeerDesk-Cadence"].ToString()=="1";
             }
             ctx.Response.Headers["Cache-Control"] = "no-store";
+            if(accelerated)
+                return Results.Ok(new { generation, minFrameIntervalMs=MediaState.DirectCadenceMs, inputLeasePollSupported=true,
+                    statefulInputVersion=1,inputPollIntervalMs=InputPollIntervalMsStateful,mediaOptimizationVersion=1,
+                    captureLeaseVersion=MediaState.CaptureLeaseVersion1,captureLeaseMs=MediaState.CaptureLeaseMs,screenCadenceVersion=1 });
             if (grantedVersion == MediaState.StatefulInputVersion1 && mediaVersion == 1 && captureVersion == 1)
                 return Results.Ok(new { generation, minFrameIntervalMs = MediaState.MinFrameIntervalMs, inputLeasePollSupported = true, statefulInputVersion = grantedVersion, inputPollIntervalMs = InputPollIntervalMsStateful, mediaOptimizationVersion = 1,
                     captureLeaseVersion = MediaState.CaptureLeaseVersion1, captureLeaseMs = MediaState.CaptureLeaseMs });
@@ -402,7 +411,7 @@ public static class MediaRelay
             lock (gate) {
                 cleanExpired();
                 if (!sessions.TryGetValue(sessionId, out var candidate)) return Results.NotFound();
-                if (candidate.InitiatorDeviceId != deviceId) return Results.StatusCode(403);
+                if (candidate.InitiatorDeviceId != deviceId || candidate.RoomMode!=null) return Results.StatusCode(403);
                 if (candidate.Status != "Connected" || !candidate.Media.Active) return MediaEnded(ctx, candidate);
             }
             InputRequest? req;

@@ -5,16 +5,17 @@ using PeerDesk.ReleaseSecurity;
 class Program {
  static int n;static void Check(bool b,string s){if(!b)throw new Exception(s);n++;Console.WriteLine("PASS "+s);}
  static void Reject(Action a,string s){bool bad=false;try{a();}catch(InvalidDataException){bad=true;}Check(bad,s);}
- static ReleaseManifest Make(byte[] bytes,long seq){byte[] hash;using(var h=SHA256.Create())hash=h.ComputeHash(bytes);return new ReleaseManifest{Product="RemoteBridge",Channel="preview",Platform="windows-x64",ReleaseId="r"+seq,ArtifactName="RemoteBridge.exe",KeyId="fixture",MinimumOS="6.1",Sequence=seq,IssuedAt=1000,ExpiresAt=3000,ArtifactLength=bytes.Length,Sha256=hash,MinimumSchema=1,MaximumSchema=2};}
+ static ReleaseManifest Make(byte[] bytes,long seq){byte[] hash;using(var h=SHA256.Create())hash=h.ComputeHash(bytes);return new ReleaseManifest{Product="AADesk",Channel="preview",Platform="windows-x64",ReleaseId="r"+seq,ArtifactName="AADesk.exe",KeyId="fixture",MinimumOS="6.1",Sequence=seq,IssuedAt=1000,ExpiresAt=3000,ArtifactLength=bytes.Length,Sha256=hash,MinimumSchema=1,MaximumSchema=2};}
  static VerifiedRelease Verify(ReleaseManifest m,RSA rsa){var b=m.Encode();return SignedReleaseVerifier.Verify(b,rsa.SignData(b,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1),rsa.ExportParameters(false),"fixture","preview","windows-x64",DateTimeOffset.FromUnixTimeSeconds(2000),new Version(10,0),2);}
  static void Main(string[] args){try{if(args.Length==1&&args[0]=="--floor")FloorTest();else if(args.Length==1&&args[0]=="--helper")HelperFixture.Run();else if(args.Length==1&&args[0]=="--helper-child")HelperFixture.Child();else if(args.Length==1&&args[0]=="--helper-parent")System.Threading.Thread.Sleep(750);else Run();}catch(Exception ex){Console.Error.WriteLine(ex.GetType().FullName);Console.Error.WriteLine(ex.Message);Console.Error.WriteLine(ex.StackTrace);Environment.ExitCode=1;}}
  static void FloorTest(){
   using(var rsa=new RSACryptoServiceProvider(2048)){
-   string dir=Path.Combine(Path.GetTempPath(),"RemoteBridgeFloor-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-   string path=Path.Combine(dir,"floor.bin");string install=Path.Combine(dir,"RemoteBridge.exe");
+   string dir=Path.Combine(Path.GetTempPath(),"AADeskFloor-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+   string path=Path.Combine(dir,"floor.bin");string install=Path.Combine(dir,"AADesk.exe");
    var store=new UpdateFloorStore(path,install,new string('A',64));
    bool missing=false;try{store.LoadRequired();}catch(FileNotFoundException){missing=true;}Check(missing,"missing floor not automatic zero");
    store.InitializeExplicit();Check(store.LoadRequired().Sequence==0,"explicit initial floor");
+   Check(new UpdateFloorStore(path,Path.Combine(dir,"RemoteBridge.exe"),new string('A',64)).LoadRequired().Sequence==0,"rename preserves original installation binding");
    bool exists=false;try{store.InitializeExplicit();}catch(IOException){exists=true;}Check(exists,"initialize never overwrites");
    var v1=Verify(Make(new byte[]{1,2,3},1),rsa);var v2=Verify(Make(new byte[]{4,5},2),rsa);
    store.Commit(v1);Check(new UpdateFloorStore(path,install,new string('A',64)).LoadRequired().Sequence==1,"DPAPI persistent floor");
@@ -48,8 +49,8 @@ class Program {
  var floor=new UpdateFloor(0,null,null).Advance(v1);floor.DemandCandidate(v1);Check(true,"same exact idempotent");
  Reject(()=>floor.DemandCandidate(Verify(Make(next,1),rsa)),"same sequence changed artifact");
  var v2=Verify(Make(next,2),rsa);var floor2=floor.Advance(v2);Reject(()=>floor2.DemandCandidate(v1),"downgrade");
- string dir=Path.Combine(Path.GetTempPath(),"RemoteBridgeUpdateTest-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
- string dest=Path.Combine(dir,"RemoteBridge.exe"),backup=Path.Combine(dir,"known-good");File.WriteAllBytes(dest,old);
+ string dir=Path.Combine(Path.GetTempPath(),"AADeskUpdateTest-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+ string dest=Path.Combine(dir,"AADesk.exe"),backup=Path.Combine(dir,"known-good");File.WriteAllBytes(dest,old);
  string stage=UpdateFiles.Stage(v2,new MemoryStream(next),dir);Check(File.ReadAllBytes(stage).Length==4,"actual staging");
  bool failed=false;try{UpdateFiles.Apply(v2,stage,dest,backup,floor,f=>{throw new IOException("fixture durable failure");});}catch(IOException){failed=true;}Check(failed&&File.ReadAllBytes(dest)[0]==1&&File.Exists(stage),"durable failure preserves old");
  UpdateFloor committed=null;UpdateFiles.Apply(v2,stage,dest,backup,floor,f=>committed=f);Check(File.ReadAllBytes(dest)[0]==4&&File.ReadAllBytes(backup)[0]==1&&committed.Sequence==2,"actual apply and backup");

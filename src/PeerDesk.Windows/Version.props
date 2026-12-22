@@ -1,10 +1,10 @@
 <Project>
   <PropertyGroup>
-    <Version>0.1.0-preview.28</Version>
+    <Version>0.1.0-preview.57</Version>
     <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.28</FileVersion>
-    <InformationalVersion>0.1.0-preview.28</InformationalVersion>
-    <SourceFingerprint>bebe1a0a90905bb778e6e2db568b1f46b45d3e02eba08a31765b68fd0a1e4b29</SourceFingerprint>
+    <FileVersion>0.1.0.57</FileVersion>
+    <InformationalVersion>0.1.0-preview.57</InformationalVersion>
+    <SourceFingerprint>cbeea4fc5482848901a4878e3b4d5186071d32212c5833450449d92044ed2467</SourceFingerprint>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

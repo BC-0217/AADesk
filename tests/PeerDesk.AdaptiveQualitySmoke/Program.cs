@@ -11,6 +11,35 @@ internal static class Program
     private static int Main()
     {
         try {
+            var screen=new AdaptiveQualityPolicy();
+            screen.ObserveScreenCycle(26,165,174758,67);
+            for(int i=0;i<42;i++)screen.ObserveScreenCycle(4,45,65798,67);
+            Check(screen.Snapshot().Level==0,"steady 45ms relay and 4ms encoder recover full HD");
+            for(int i=0;i<25;i++)screen.ObserveScreenCycle(5,240,430000,67);
+            Check(screen.Snapshot().Level==3,"real upload saturation still reduces quality");
+            for(int i=0;i<80;i++)screen.ObserveScreenCycle(4,40,65000,67);
+            Check(screen.Snapshot().Level==0,"relay recovery after congestion");
+            screen.SetMode(QualityMode.Sharp);
+            Check(screen.ObserveScreenCycle(90,400,470000,67)==ScreenDecision.Fixed&&screen.Snapshot().Level==0,"manual sharp unchanged");
+            var burst=new AdaptiveQualityPolicy();
+            for(int i=0;i<11;i++)burst.ObserveCaptureCycle(8,20,40000,50,100);
+            Check(burst.Snapshot().Level==1,"brief spare capacity keeps balanced");
+            burst.ObserveCaptureCycle(8,20,40000,50,100);
+            Check(burst.Snapshot().Level==0,"twelve light cycles sharpen text");
+            burst.ObserveCaptureCycle(50,120,240000,190,100);
+            Check(burst.Snapshot().Level==0,"one expensive cycle tolerated");
+            burst.ObserveCaptureCycle(50,120,240000,190,100);
+            Check(burst.Snapshot().Level==1,"two saturated cycles lower payload");
+            var cycle=new AdaptiveQualityPolicy();
+            for(int i=0;i<2;i++)cycle.ObserveCaptureCycle(18,70,140000,160,100);
+            Check(cycle.Snapshot().Level==1,"isolated long cycles do not downshift");
+            cycle.ObserveCaptureCycle(18,70,140000,160,100);
+            Check(cycle.Snapshot().Level==2,"serial lease plus encode plus upload exceeds budget");
+            for(int i=0;i<40;i++)cycle.ObserveCaptureCycle(8,70,20000,150,100);
+            Check(cycle.Snapshot().Level==2,"small slow frames neither chase latency nor upscale");
+            for(int i=0;i<50;i++)cycle.ObserveCaptureCycle(8,30,20000,70,100);
+            Check(cycle.Snapshot().Level==1,"headroom permits gradual recovery");
+            Check(Reject(()=>cycle.ObserveCaptureCycle(8,30,20000,70,0)),"zero cadence rejected");
             var p=new AdaptiveQualityPolicy();
             Check(p.Snapshot().Level==1,"auto starts balanced");
             Bad(p); Bad(p); Check(p.Snapshot().Level==1,"single spikes do not oscillate");

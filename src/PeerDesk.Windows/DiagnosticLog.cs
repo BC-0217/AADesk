@@ -27,7 +27,8 @@ namespace PeerDesk.Windows
         MainCleanup, MainRefinement, SecurePreparationFailure,
         InputWorkerSite, InputGuardFailure, InputNativeFailure,
         ControlRequestFailure,
-        InputCapability, InputBatchSample, InputFailureNotice
+        InputCapability, InputBatchSample, InputFailureNotice,
+        ScreenDecision, ScreenWindow, DisplayWindow
     }
 
     internal enum DiagKey
@@ -44,7 +45,12 @@ namespace PeerDesk.Windows
         HeartbeatAgeMs, ServerLeaseAgeMs, ScopeResult, FirstFailure, Disposed, BodyCause, NativeFailure,
         Operation, Requested, Sent, Win32Error, ErrorCaptured, ErrorMayBeStale, AuthoritativeCause,
         CleanupAttempted, CleanupRequested, CleanupSent, CleanupWin32Error,
-        BatchCount, GateWaitMs, RttMs, AgeMs, Acked, Capabilities, Delivered
+        BatchCount, GateWaitMs, RttMs, AgeMs, Acked, Capabilities, Delivered,
+        SourceWidth, SourceHeight, CaptureWidth, CaptureHeight, FrameLimit, RequestedHeight,
+        Mode, FromLevel, ToLevel, TargetQuality, Lossless, Stable, CadenceV1, Retries,
+        CaptureP95Ms, EncodeP95Ms, UploadP95Ms, LeaseP95Ms, GapP95Ms, MaxGapMs, DecodeP95Ms,
+        Suppressed, SequenceGaps, DisplayWidth, DisplayHeight, ZoomIndex, ScalePermille,
+        FpsTenths, LosslessCount, ResizeCount, PayloadKbps, Duplicates, SequenceNumber, H264
     }
 
     internal enum DiagControlStage { Connecting, SendingBody, WaitingResponse, ReadingResponse }
@@ -97,6 +103,52 @@ namespace PeerDesk.Windows
         internal static DiagValue Of(DiagKey key,long value) { return new DiagValue(key,value,null); }
         internal static DiagValue Of(DiagKey key,bool value) { return new DiagValue(key,value?1:0,null); }
         internal static DiagValue Of(DiagKey key,Enum value) { return new DiagValue(key,0,value); }
+    }
+
+    // One owner (capture loop or viewer UI). Only aggregate numbers, never packet content.
+    internal sealed class ScreenSamples
+    {
+        sealed class Series {
+            readonly long[] data=new long[128];int count;
+            internal void Add(long value){if(count<data.Length)data[count++]=value;}
+            internal long P95(){
+                if(count==0)return 0;
+                Array.Sort(data,0,count);
+                long result=data[(count*95-1)/100];count=0;return result;
+            }
+        }
+        readonly Series lease=new Series(),capture=new Series(),encode=new Series(),upload=new Series(),decode=new Series(),gap=new Series();
+        readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
+        long start,previous=-1,maxGap,bytes,frames,exact,scaled,lastSequence,gaps;
+        internal int Suppressed,Duplicates;
+        internal void Record(long sequence,int size,bool lossless,bool resized,long leaseMs=0,long captureMs=0,long encodeMs=0,long uploadMs=0,long decodeMs=0){
+            long now=clock.ElapsedMilliseconds;
+            if(previous>=0){gap.Add(now-previous);maxGap=Math.Max(maxGap,now-previous);}
+            if(lastSequence>0&&sequence>lastSequence)gaps+=sequence-lastSequence-1;
+            previous=now;lastSequence=sequence;frames++;bytes+=size;
+            if(lossless)exact++;if(resized)scaled++;
+            lease.Add(leaseMs);capture.Add(captureMs);encode.Add(encodeMs);upload.Add(uploadMs);decode.Add(decodeMs);
+        }
+        internal bool Due {get{return clock.ElapsedMilliseconds-start>=2000;}}
+        internal void Flush(bool viewer,long correlation,params DiagValue[] extra){
+            if(frames==0&&Duplicates==0&&Suppressed==0)return;
+            long now=clock.ElapsedMilliseconds,ms=Math.Max(1,now-start);
+            var fields=new List<DiagValue>{
+                DiagValue.Of(DiagKey.ElapsedMs,ms),DiagValue.Of(DiagKey.Count,frames),DiagValue.Of(DiagKey.FpsTenths,frames*10000/ms),
+                DiagValue.Of(DiagKey.PayloadKbps,bytes*8/ms),DiagValue.Of(DiagKey.SequenceNumber,lastSequence),
+                DiagValue.Of(DiagKey.SequenceGaps,gaps),DiagValue.Of(DiagKey.GapP95Ms,gap.P95()),DiagValue.Of(DiagKey.MaxGapMs,maxGap),
+                DiagValue.Of(DiagKey.LosslessCount,exact),DiagValue.Of(DiagKey.ResizeCount,scaled)};
+            if(viewer){
+                fields.Add(DiagValue.Of(DiagKey.Duplicates,Duplicates));fields.Add(DiagValue.Of(DiagKey.DecodeP95Ms,decode.P95()));
+            }else{
+                fields.Add(DiagValue.Of(DiagKey.Suppressed,Suppressed));fields.Add(DiagValue.Of(DiagKey.LeaseP95Ms,lease.P95()));
+                fields.Add(DiagValue.Of(DiagKey.CaptureP95Ms,capture.P95()));fields.Add(DiagValue.Of(DiagKey.EncodeP95Ms,encode.P95()));
+                fields.Add(DiagValue.Of(DiagKey.UploadP95Ms,upload.P95()));
+            }
+            fields.AddRange(extra);
+            DiagnosticLog.Metric(viewer?DiagEvent.DisplayWindow:DiagEvent.ScreenWindow,correlation,fields.ToArray());
+            start=now;maxGap=bytes=frames=exact=scaled=gaps=0;Suppressed=Duplicates=0;
+        }
     }
 
     internal static class DiagnosticLog

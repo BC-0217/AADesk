@@ -2,6 +2,10 @@
 
 This is a **manual preview deployment guide**, not a one-click installer. Examples use `remote.example.com:8443`; replace it with a hostname/IP you control. The examples were checked against the current configuration schema, but a fresh-server installation following every command has not been executed as part of this release.
 
+## AADesk preview.57
+
+Use `AADesk.Server.linux-x64.zip` with the ASP.NET Core 10 runtime. The assembly is still `PeerDesk.Server.dll`. Keep existing private configuration, certificate, persistent state and registry identity outside the package. Back them up before upgrading. Restart interrupts sessions and clears in-memory rooms. A compatible server supports guest rooms at `/api/v2/rooms/guest`; an invitation to a private device registry is not required for that endpoint. Review public exposure, TLS and rate limits before deployment. The ZIP is not an automatic installer.
+
 ## 1. Understand the names and secrets
 
 | UI field / file | Meaning and source |
