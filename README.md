@@ -1,5 +1,17 @@
 # AADesk — Anywhere Access Desktop
 
+## Read the guide in your language / 언어별 쉬운 안내서
+
+| Language | Plain-text guide |
+|---|---|
+| 한국어 | [한국어 안내서](docs/guide/ko/README.txt) |
+| English | [English guide](docs/guide/en/README.txt) |
+| 日本語 | [日本語ガイド](docs/guide/ja/README.txt) |
+| 简体中文 | [简体中文使用指南](docs/guide/zh-CN/README.txt) |
+| Русский | [Руководство на русском](docs/guide/ru/README.txt) |
+| Français | [Guide en français](docs/guide/fr/README.txt) |
+| हिन्दी | [हिन्दी मार्गदर्शिका](docs/guide/hi/README.txt) |
+
 An AASystem product. Previously published releases retain the original `RemoteBridge.exe` name.
 
 > **Current preview: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [Full changes since preview.28](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · Not a stable release.

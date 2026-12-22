@@ -1,5 +1,17 @@
 # AADesk — 에이에이데스크
 
+## Read the guide in your language / 언어별 쉬운 안내서
+
+| Language | Plain-text guide |
+|---|---|
+| 한국어 | [한국어 안내서](docs/guide/ko/README.txt) |
+| English | [English guide](docs/guide/en/README.txt) |
+| 日本語 | [日本語ガイド](docs/guide/ja/README.txt) |
+| 简体中文 | [简体中文使用指南](docs/guide/zh-CN/README.txt) |
+| Русский | [Руководство на русском](docs/guide/ru/README.txt) |
+| Français | [Guide en français](docs/guide/fr/README.txt) |
+| हिन्दी | [हिन्दी मार्गदर्शिका](docs/guide/hi/README.txt) |
+
 AASystem의 원격제어 프로그램입니다. 기존 공개 시험판은 이전 이름인 `RemoteBridge.exe`를 사용합니다.
 
 > **현재 시험판: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [preview.28 이후 전체 변경 내역](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · 정식 안정판이 아닙니다.
