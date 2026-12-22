@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  हिन्दी
+AADesk  |  v0.1.0-preview.60  |  हिन्दी
 
 विंडोज के लिए रिमोट डेस्कटॉप और स्क्रीन शेयरिंग
 
 पूर्वावलोकन रिलीज़। केवल उन कंप्यूटरों से कनेक्ट करें जो आपके हैं या जिन्हें नियंत्रित करने की आपको स्पष्ट अनुमति है।
 
 विंडोज के लिए डाउनलोड  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 रिलीज़ नोट्स  ·  अपने डाउनलोड की पुष्टि करें
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 इसे चलाने से पहले अपनी डाउनलोड की गई फ़ाइल का SHA-256 हैश चेकसम सूची से मिलाएँ।
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 शुरू करना
@@ -88,6 +88,6 @@ https://github.com/BC-0217/AADesk/blob/main/docs/SERVER_SETUP.md
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 पूर्ण तकनीकी नोट्स
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 यह गाइड DeepL का उपयोग करके अनुवादित की गई थी। एप्लिकेशन को ट्रांसलेशन API कुंजी की आवश्यकता नहीं है।

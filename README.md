@@ -14,7 +14,7 @@
 
 An AASystem product. Previously published releases retain the original `RemoteBridge.exe` name.
 
-> **Current preview: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [Full changes since preview.28](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · Not a stable release.
+> **Current preview: [v0.1.0-preview.60](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60)** · [Changes since preview.57](docs/RELEASE_NOTES_v0.1.0-preview.60.md) · Not a stable release.
 
 **Rooms:** Open the third tab on both PCs. Create a room on one PC and join with the same name and password (8–128 characters) on the other. Select a participant and request viewing or control. Joining is not consent. Guest access requires a compatible server. See **☰ → About** for the version.
 

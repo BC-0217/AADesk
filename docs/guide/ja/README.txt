@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  日本語
+AADesk  |  v0.1.0-preview.60  |  日本語
 
 Windows向けリモートデスクトップおよび画面共有
 
 プレビュー版です。ご自身が所有している、または操作する明確な許可を得ているコンピュータにのみ接続してください。
 
 Windows版をダウンロード  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 リリースノート  ·  ダウンロードの確認
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 ダウンロードしたファイルを実行する前に、そのSHA-256ハッシュ値をチェックサムリストと照合してください。
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 はじめに
@@ -88,6 +88,6 @@ https://github.com/BC-0217/AADesk/blob/main/docs/SERVER_SETUP.md
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 技術ノート全文
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 このガイドはDeepLを使用して翻訳されました。このアプリケーションには翻訳APIキーは必要ありません。

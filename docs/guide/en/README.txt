@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  English
+AADesk  |  v0.1.0-preview.60  |  English
 
 Remote desktop and screen sharing for Windows
 
 Preview release. Only connect to computers you own or have explicit permission to control.
 
 Download for Windows  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 Release notes  ·  Verify your download
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 Compare the SHA-256 hash of your downloaded file with the checksum list before running it.
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 Getting started
@@ -88,6 +88,6 @@ Test results and known limitations
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 Full technical notes
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 This guide was translated using DeepL. The application does not need a translation API key.

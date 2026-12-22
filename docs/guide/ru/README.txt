@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  Русский
+AADesk  |  v0.1.0-preview.60  |  Русский
 
 Удаленный рабочий стол и совместный доступ к экрану для Windows
 
 Предварительная версия. Подключайтесь только к тем компьютерам, которые принадлежат вам или на управление которыми у вас есть явное разрешение.
 
 Скачать для Windows  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 Примечания к выпуску  ·  Проверьте загрузку
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 Перед запуском сравните хеш SHA-256 загруженного файла со списком контрольных сумм.
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 Начало работы
@@ -88,6 +88,6 @@ https://github.com/BC-0217/AADesk/blob/main/docs/SERVER_SETUP.md
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 Полные технические примечания
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 Данное руководство было переведено с помощью DeepL. Приложению не требуется ключ API для перевода.

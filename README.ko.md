@@ -14,7 +14,7 @@
 
 AASystem의 원격제어 프로그램입니다. 기존 공개 시험판은 이전 이름인 `RemoteBridge.exe`를 사용합니다.
 
-> **현재 시험판: [v0.1.0-preview.57](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57)** · [preview.28 이후 전체 변경 내역](docs/RELEASE_NOTES_v0.1.0-preview.57.md) · 정식 안정판이 아닙니다.
+> **현재 시험판: [v0.1.0-preview.60](https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60)** · [preview.57 이후 변경 내역](docs/RELEASE_NOTES_v0.1.0-preview.60.md) · 정식 안정판이 아닙니다.
 
 **공유방으로 연결:** 양쪽에서 `AADesk.exe` 실행 → 세 번째 탭 **공유방** → 한쪽은 방 이름·비밀번호(8~128자)를 입력해 만들고 다른 쪽은 같은 정보로 참가합니다. 참가자를 선택해 화면 보기 또는 제어를 요청하세요. 방 입장은 제어 승인이 아닙니다. 게스트 접속은 지원 서버에서만 가능합니다. **☰ → 프로그램 정보**에서 버전을 확인하세요.
 

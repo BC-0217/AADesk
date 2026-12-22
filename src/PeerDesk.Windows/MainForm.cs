@@ -40,7 +40,7 @@ namespace PeerDesk.Windows
         private readonly Label historyWarningLabel=new Label { AutoSize=true, MaximumSize=new Size(700,0), ForeColor=Color.DarkOrange };
         private readonly Button importButton,exportButton,resetButton,registerButton,rotateButton,requestButton,approveButton,connectButton,disconnectButton;
         private Button refreshButton,rejectButton,viewerButton,shareStartButton,shareStopButton;
-        private readonly TabControl settingsTabs=new TabControl { Name="ServerSettingsTabs", Dock=DockStyle.Fill };
+        private readonly TabControl settingsTabs=new SoftTabs { Name="ServerSettingsTabs", Dock=DockStyle.Fill };
         private readonly List<SessionItem> known=new List<SessionItem>();
         private readonly SemaphoreSlim lifecycleGate=new SemaphoreSlim(1,1);
         private readonly ConnectionHistory history;
@@ -62,7 +62,7 @@ namespace PeerDesk.Windows
         private readonly DirectoryBootstrap directoryBootstrap;
         private readonly ComboBox roleBox=new ComboBox { Name="ServerRole", DropDownStyle=ComboBoxStyle.DropDownList, Width=160 };
         private readonly Panel guestPanel=new Panel { Name="GuestPanel", Dock=DockStyle.Fill, AutoScroll=true };
-        private readonly TabControl hostTabs=new TabControl { Name="HostSettingsTabs", Dock=DockStyle.Fill, Visible=false };
+        private readonly TabControl hostTabs=new SoftTabs { Name="HostSettingsTabs", Dock=DockStyle.Fill, Visible=false };
         private readonly TextBox guestAliasBox=new TextBox { Name="GuestServerAlias", Width=260, MaxLength=32 };
         private readonly TextBox guestPasswordBox=new TextBox { Name="GuestJoinPassword", UseSystemPasswordChar=true, Width=260, MaxLength=128 };
         private readonly Label guestStateLabel=new Label { Name="GuestState", AutoSize=true, MaximumSize=new Size(600,0), ForeColor=Color.DarkRed };
@@ -600,7 +600,7 @@ namespace PeerDesk.Windows
             var roleRow=new FlowLayoutPanel { Dock=DockStyle.Fill, AutoSize=true, MinimumSize=new Size(0,42), WrapContents=true, Padding=new Padding(8,4,8,0) };
             roleRow.Controls.Add(new Label { Text=UiLocalization.Text("역할"),AutoSize=true,Padding=new Padding(0,6,0,0) });
             roleBox.Items.Add(UiLocalization.Text("서버 참가")); roleBox.Items.Add(UiLocalization.Text("서버 만들기")); roleBox.SelectedIndex=0;
-            roleRow.Controls.Add(roleBox);
+            roleRow.Controls.Add(SettingsDialog.ChoiceSlot(roleBox));
             // Role selection itself grants no server authority; the help explains authentication separately.
             roleRow.Name="ServerRoleRow";
             roleRow.Controls.Add(saveInputsBox);
@@ -645,7 +645,7 @@ namespace PeerDesk.Windows
                 }finally{measuringAuth=false;}
             };
             ownerRoot.Controls.Add(authRow,0,0);
-            var management=new TabControl { Name="OwnerManagementTabs",Dock=DockStyle.Fill };
+            var management=new SoftTabs { Name="OwnerManagementTabs",Dock=DockStyle.Fill };
             var roomPage=new TabPage(UiLocalization.Text("서버 ID / PW")) {Name="RoomSettingsPage"};
             var settings=new TabPage(UiLocalization.Text("표시 이름 (고급)")) {Name="OwnerSettingsPage"};
             var publishing=new TabPage(UiLocalization.Text("외부 게시 (고급)")) {Name="OwnerPublishingPage"};

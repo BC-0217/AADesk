@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  Français
+AADesk  |  v0.1.0-preview.60  |  Français
 
 Bureau à distance et partage d'écran pour Windows
 
 Version préliminaire. Connectez-vous uniquement à des ordinateurs dont vous êtes propriétaire ou pour lesquels vous disposez d'une autorisation explicite de contrôle.
 
 Télécharger pour Windows  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 Notes de mise à jour  ·  Vérifiez votre téléchargement
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 Comparez le hachage SHA-256 de votre fichier téléchargé avec la liste des sommes de contrôle avant de l'exécuter.
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 Mise en route
@@ -88,6 +88,6 @@ Résultats des tests et limitations connues
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 Notes techniques complètes
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 Ce guide a été traduit à l'aide de DeepL. L'application ne nécessite pas de clé API de traduction.

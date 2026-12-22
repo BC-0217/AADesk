@@ -58,8 +58,75 @@ namespace PeerDesk.Windows {
             if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-5,-5),ForeColor,BackColor);
         }
     }
+    // Keep native tab selection, keyboard navigation and accessible children.
+    // OwnerDrawFixed alone leaves the strip and page frame painted by Windows.
+    internal sealed class SoftTabs : TabControl {
+        private bool dark;
+        private int hover=-1;
+
+        internal SoftTabs(){
+            Multiline=true;
+            SetStyle(ControlStyles.ResizeRedraw,true);
+        }
+        internal void SetTheme(bool useDark){
+            dark=useDark;
+            bool custom=!SystemInformation.HighContrast;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,custom);
+            DrawMode=custom?TabDrawMode.OwnerDrawFixed:TabDrawMode.Normal;
+            MeasureTabs();
+            Invalidate();
+        }
+        private void MeasureTabs(){
+            int unit=Math.Max(14,Font.Height);
+            var pad=new Point(Math.Max(15,unit*4/5),Math.Max(8,unit*2/5));
+            if(Padding!=pad)Padding=pad;
+        }
+        protected override void OnFontChanged(EventArgs e){base.OnFontChanged(e);MeasureTabs();}
+        protected override void OnSystemColorsChanged(EventArgs e){base.OnSystemColorsChanged(e);SetTheme(dark);}
+        protected override void OnSelectedIndexChanged(EventArgs e){base.OnSelectedIndexChanged(e);hover=-1;Invalidate();}
+        protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+        protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);SetHover(-1);}
+        protected override void OnMouseMove(MouseEventArgs e){
+            base.OnMouseMove(e);
+            for(int i=0;i<TabCount;i++)if(GetTabRect(i).Contains(e.Location)){SetHover(i);return;}
+            SetHover(-1);
+        }
+        private void SetHover(int index){if(hover!=index){hover=index;Invalidate();}}
+        protected override void OnPaintBackground(PaintEventArgs e){
+            using(var brush=new SolidBrush(UiTheme.Background(dark)))e.Graphics.FillRectangle(brush,ClientRectangle);
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int gap=Math.Max(2,Font.Height/8);
+            for(int i=0;i<TabCount;i++){
+                var rect=Rectangle.Inflate(GetTabRect(i),-gap,-gap);
+                if(rect.Width<4||rect.Height<4)continue;
+                bool active=i==SelectedIndex;
+                bool focus=active&&Focused&&ShowFocusCues;
+                if(active||i==hover){
+                    var color=active?(dark?Color.FromArgb(38,67,99):Color.FromArgb(215,233,255))
+                                    :(dark?Color.FromArgb(40,50,65):Color.FromArgb(229,238,249));
+                    int d=Math.Min(rect.Height-1,rect.Width-1);
+                    using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+                        path.AddArc(rect.Left,rect.Top,d,d,90,180);
+                        path.AddArc(rect.Right-1-d,rect.Top,d,d,270,180);
+                        path.CloseFigure();
+                        using(var brush=new SolidBrush(color))g.FillPath(brush,path);
+                        if(focus)using(var pen=new Pen(dark?Color.FromArgb(143,203,255):Color.FromArgb(42,109,214),g.DpiX/96f))g.DrawPath(pen,path);
+                    }
+                }
+                var ink=active?(dark?Color.FromArgb(169,219,255):Color.FromArgb(19,74,146))
+                              :(dark?Color.FromArgb(197,209,225):Color.FromArgb(54,70,93));
+                TextRenderer.DrawText(g,TabPages[i].Text,Font,rect,ink,TextFormatFlags.HorizontalCenter|
+                    TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
+            }
+            base.OnPaint(e);
+        }
+    }
     internal static class UiTheme {
-        private sealed class Meaning {internal string Kind;internal Color Last;internal bool TabStyled,Dark;}
+        private sealed class Meaning {internal string Kind;internal Color Last;}
         private static readonly ConditionalWeakTable<Control,Meaning> meanings=new ConditionalWeakTable<Control,Meaning>();
         private static string Classify(Color color){
             if(color.R>100&&color.R>color.G*1.5&&color.R>color.B*1.5)return "error";
@@ -83,37 +150,6 @@ namespace PeerDesk.Windows {
         internal static Color Background(bool dark){return dark?Color.FromArgb(22,26,33):Color.FromArgb(245,247,251);}
         internal static Color Surface(bool dark){return dark?Color.FromArgb(32,39,49):Color.White;}
         internal static Color Foreground(bool dark){return dark?Color.FromArgb(235,240,248):Color.FromArgb(28,38,52);}
-        private static void StyleTabs(TabControl tabs,Meaning style,bool dark){
-            style.Dark=dark;
-            if(!style.TabStyled){
-                style.TabStyled=true;
-                tabs.Multiline=true;
-                Action measure=()=>{
-                    int unit=Math.Max(14,tabs.Font.Height);
-                    var pad=new Point(Math.Max(10,unit*2/3),Math.Max(6,unit/3));
-                    if(tabs.Padding!=pad)tabs.Padding=pad;
-                };
-                measure();tabs.FontChanged+=(s,e)=>measure();
-                tabs.DrawItem+=(s,e)=>{
-                    if(e.Index<0||e.Index>=tabs.TabCount)return;
-                    bool selected=e.Index==tabs.SelectedIndex,d=style.Dark;
-                    var rect=e.Bounds;
-                    Color bg=selected?(d?Color.FromArgb(36,62,92):Color.FromArgb(223,237,255)):Background(d);
-                    Color ink=selected?(d?Color.FromArgb(163,214,255):Color.FromArgb(21,76,155)):Foreground(d);
-                    using(var fill=new SolidBrush(bg))e.Graphics.FillRectangle(fill,rect);
-                    if(selected){
-                        int line=Math.Max(2,tabs.Font.Height/7);
-                        using(var accent=new SolidBrush(d?Color.FromArgb(103,181,255):Color.FromArgb(42,109,214)))
-                            e.Graphics.FillRectangle(accent,rect.Left+4,rect.Bottom-line,Math.Max(1,rect.Width-8),line);
-                    }
-                    TextRenderer.DrawText(e.Graphics,tabs.TabPages[e.Index].Text,tabs.Font,rect,ink,
-                        TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
-                    if(selected&&tabs.Focused)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(rect,-3,-3),ink,bg);
-                };
-            }
-            tabs.DrawMode=SystemInformation.HighContrast?TabDrawMode.Normal:TabDrawMode.OwnerDrawFixed;
-            tabs.Invalidate();
-        }
         internal static void Apply(Control root,bool dark){
             if(root==null||root.IsDisposed)return;
             var meaning=meanings.GetValue(root,c=>new Meaning{Kind=Classify(c.ForeColor)});
@@ -123,7 +159,7 @@ namespace PeerDesk.Windows {
             else if(meaning.Kind=="warning")root.ForeColor=dark?Color.FromArgb(255,211,132):Color.FromArgb(130,70,0);
             else if(meaning.Kind=="success")root.ForeColor=dark?Color.FromArgb(146,225,170):Color.FromArgb(0,105,55);
             if(root is TextBoxBase||root is ListBox||root is ComboBox)root.BackColor=Surface(dark);
-            if(root is TabControl)StyleTabs((TabControl)root,meaning,dark);
+            if(root is SoftTabs)((SoftTabs)root).SetTheme(dark);
             var button=root as Button;if(button!=null){button.UseVisualStyleBackColor=false;button.FlatStyle=FlatStyle.Flat;button.BackColor=Surface(dark);button.FlatAppearance.BorderColor=dark?Color.FromArgb(78,96,120):Color.FromArgb(193,210,231);button.FlatAppearance.MouseOverBackColor=dark?Color.FromArgb(48,67,92):Color.FromArgb(222,236,253);button.FlatAppearance.MouseDownBackColor=dark?Color.FromArgb(58,83,115):Color.FromArgb(208,226,249);var soft=button as SoftButton;if(soft!=null)soft.SetTheme(dark);}
             var grid=root as DataGridView;if(grid!=null){
                 grid.EnableHeadersVisualStyles=false;grid.BackgroundColor=Surface(dark);

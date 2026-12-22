@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  简体中文
+AADesk  |  v0.1.0-preview.60  |  简体中文
 
 适用于 Windows 的远程桌面和屏幕共享
 
 预览版。仅可连接您本人拥有或已获得明确控制权限的计算机。
 
 Windows 版下载  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 版本说明  ·  验证您的下载
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 运行下载的文件前，请将其 SHA-256 哈希值与校验和列表进行比对。
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 入门指南
@@ -88,6 +88,6 @@ https://github.com/BC-0217/AADesk/blob/main/docs/SERVER_SETUP.md
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 完整技术说明
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 本指南使用 DeepL 进行翻译。该应用程序无需翻译 API 密钥。

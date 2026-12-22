@@ -33,8 +33,70 @@ static class Program {
                 bool placeholders=true;foreach(var pair in catalog){var original=ko[pair.Key];var a=System.Text.RegularExpressions.Regex.Matches(original,@"\{\d+(?:[^}]*)\}").Cast<System.Text.RegularExpressions.Match>().Select(x=>x.Value).OrderBy(x=>x).ToArray();var b=System.Text.RegularExpressions.Regex.Matches(pair.Value,@"\{\d+(?:[^}]*)\}").Cast<System.Text.RegularExpressions.Match>().Select(x=>x.Value).OrderBy(x=>x).ToArray();placeholders&=a.SequenceEqual(b);}Check(placeholders,"format placeholders preserved "+language.Code);
             }
             UiLocalization.Select("ko",false);
+            if(args.Contains("--tab-strip")){
+                using(var host=new Panel{Size=new Size(492,110)})
+                using(var strip=new SoftTabs{Dock=DockStyle.Fill,Font=new Font("Segoe UI",10)}){
+                    host.Controls.Add(strip);
+                    foreach(string name in new[]{"ID로 연결","연결 관리","공유방"})strip.TabPages.Add(name);
+                    host.CreateControl();strip.CreateControl();
+                    foreach(bool dark in new[]{false,true}){
+                        UiTheme.Apply(strip,dark);
+                        for(int index=0;index<strip.TabCount;index++){
+                            strip.SelectedIndex=index;
+                            using(var image=new Bitmap(strip.Width,strip.Height)){
+                                strip.DrawToBitmap(image,strip.ClientRectangle);
+                                int end=strip.DisplayRectangle.Top;
+                                var bg=UiTheme.Background(dark);
+                                Check(end>0&&image.GetPixel(image.Width-10,end/2).ToArgb()==bg.ToArgb(),"no native strip "+dark+" "+index);
+                                if(dark){
+                                    int bright=0;
+                                    for(int y=0;y<end;y++)for(int x=0;x<image.Width;x++){
+                                        var pixel=image.GetPixel(x,y);
+                                        if(pixel.R>220&&pixel.G>220&&pixel.B>220)bright++;
+                                    }
+                                    Check(bright==0,"no light seams "+index+" count="+bright);
+                                }
+                                if(args.Length>1&&index==0)image.Save(Path.Combine(args[1],dark?"dark.png":"light.png"));
+                            }
+                        }
+                    }
+                }
+                return 0;
+            }
             string settings=Path.Combine(dir,"settings.json");
             using(var form=new MainForm(Path.Combine(dir,"history.json"),settings,null)){
+                if(args.Contains("--settings-layout")){
+                    using(var host=new Panel{Size=new Size(1600,1200)})
+                    using(var window=Field<SettingsDialog>(form,"settingsDialog")){
+                        window.TopLevel=false;host.Controls.Add(window);host.CreateControl();window.Visible=true;
+
+                        int failures=0,checks=0;
+                        var language=UiLocalization.Languages.Single(l=>l.Code==(args.Length>1?args[1]:"ko"));
+                        foreach(float points in new[]{10f,15f}){
+                            Console.WriteLine("LAYOUT "+language.Code+" "+points+" elapsed="+watch.ElapsedMilliseconds);
+                            window.Font=new Font("Segoe UI",points);
+                            UiLocalization.Select(language.Code,points>10);UiLocalization.Apply(window);
+                            foreach(int width in new[]{820,640}){
+                                window.ClientSize=new Size(width,width==820?680:480);
+                                foreach(var combo in Children(window).OfType<ComboBox>().ToArray()){
+                                    var ancestors=new List<Control>();
+                                    for(Control p=combo.Parent;p!=null&&p!=window;p=p.Parent)ancestors.Add(p);
+                                    foreach(var page in ancestors.OfType<TabPage>().Reverse())((TabControl)page.Parent).SelectedTab=page;
+                                    window.PerformLayout();
+                                    foreach(var panel in ancestors.OfType<ScrollableControl>().Where(p=>p.AutoScroll))panel.ScrollControlIntoView(combo);
+                                    var extent=UiLocalization.ChoiceExtent(combo);
+                                    Control item=combo.Parent is Panel&&combo.Parent.Controls.Count==1?combo.Parent:(Control)combo;
+                                    bool overlap=item.Parent.Controls.Cast<Control>().Any(c=>c!=item&&c.Visible&&c.Bounds.IntersectsWith(item.Bounds));
+                                    bool fits=WithinAncestors(combo)&&combo.Height>=extent.Height+2&&combo.Width>=extent.Width&&!overlap;
+                                    if(!fits&&failures++<12)Console.WriteLine("CLIP "+language.Code+" "+points+" "+width+" "+combo.Name+" "+combo.Bounds+" parent "+combo.Parent.ClientSize+" need "+extent+" overlap "+overlap);
+                                    checks++;
+                                }
+                            }
+                        }
+                        Check(checks>=32&&failures==0,"settings layout checks="+checks+" failures="+failures+" ms="+watch.ElapsedMilliseconds);
+                    }
+                    return 0;
+                }
                 if(args.Contains("--rooms-headless")){
                     var burger=Children(form).OfType<Button>().Single(x=>x.Name=="OpenSettingsMenu");
                     Check(burger.ContextMenuStrip.Items["AboutItem"].Text=="프로그램 정보"&&burger.ContextMenuStrip.Items["SettingsItem"]!=null,"hamburger settings and about");

@@ -11,7 +11,7 @@ namespace PeerDesk.Windows {
         private ComboBox languageChoice,themeChoice;
         private bool appearanceLoading;
         private void InitializeUiExperience(Control root){
-            mainUiTabs=new TabControl{Name="MainNavigation",Dock=DockStyle.Fill,Padding=new Point(14,6)};
+            mainUiTabs=new SoftTabs{Name="MainNavigation",Dock=DockStyle.Fill,Padding=new Point(14,6)};
             settingsTabs.TabPages.Remove(homePage);settingsTabs.TabPages.Remove(sessionPage);
             InitializeRoomPage();
             mainUiTabs.TabPages.Add(homePage);
@@ -180,7 +180,7 @@ namespace PeerDesk.Windows {
             flow.Layout+=(s,e)=>fit();flow.VisibleChanged+=(s,e)=>fit();flow.FontChanged+=(s,e)=>fit();
             flow.ControlAdded+=(s,e)=>{
                 var child=e.Control;
-                if(child.Name!="SectionTitle")child.Margin=new Padding(6,3,6,child is ComboBox?12:5);
+                if(child.Name!="SectionTitle")child.Margin=new Padding(6,3,6,child is ComboBox||child is Panel&&child.Controls.Count==1&&child.Controls[0] is ComboBox?12:5);
                 child.TextChanged+=(sender,args)=>fit();
             };
             return flow;
@@ -188,7 +188,7 @@ namespace PeerDesk.Windows {
         private void InitializeExperience(string settingsPath) {
             experience=new UserExperienceOptions(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath)),"experience.json"));
             var page=new TabPage(UiLocalization.Text("화면·편의")){Name="ExperiencePage",Padding=new Padding(6)};
-            var sections=new TabControl{Name="ExperienceSections",Dock=DockStyle.Fill,Multiline=true,Padding=new Point(12,6)};
+            var sections=new SoftTabs{Name="ExperienceSections",Dock=DockStyle.Fill,Multiline=true,Padding=new Point(12,6)};
             var flow=ExperienceSection(sections,"DisplayOptions","화질·화면");
             var connection=ExperienceSection(sections,"ConnectionOptions","연결·권한");
             var peers=ExperienceSection(sections,"PeerOptions","확인한 상대 PC");
@@ -198,19 +198,19 @@ namespace PeerDesk.Windows {
             flow.Controls.Add(new Label{Text=UiLocalization.Text("내 화면 공유 화질"),AutoSize=true,Font=new Font(Font,FontStyle.Bold)});
             qualityChoice.Items.AddRange(new object[]{UiLocalization.Text("자동 (권장)"),UiLocalization.Text("화질 우선"),UiLocalization.Text("속도 우선")});
             qualityUiLoading=true;qualityChoice.SelectedIndex=(int)experience.Quality;qualityUiLoading=false;
-            flow.Controls.Add(qualityChoice);
+            flow.Controls.Add(SettingsDialog.ChoiceSlot(qualityChoice,true));
             flow.Controls.Add(new Label{Text=UiLocalization.Text("프레임 상한"),AutoSize=true});
             foreach(var choice in new[]{fpsChoice,roomFps}){
                 choice.Items.AddRange(new object[]{UiLocalization.Text("자동 (권장)"),"≤ 10 FPS","≤ 15 FPS","≤ 30 FPS"});
                 choice.SelectedIndex=0;
             }
-            flow.Controls.Add(fpsChoice);
+            flow.Controls.Add(SettingsDialog.ChoiceSlot(fpsChoice,true));
             flow.Controls.Add(new Label{Text=UiLocalization.Text("해상도"),AutoSize=true});
             foreach(var choice in new[]{sizeChoice,roomSize}){
                 choice.Items.AddRange(new object[]{UiLocalization.Text("자동 (권장)"),"720p","1080p"});
                 choice.SelectedIndex=0;
             }
-            flow.Controls.Add(sizeChoice);
+            flow.Controls.Add(SettingsDialog.ChoiceSlot(sizeChoice,true));
             sizeChoice.SelectedIndexChanged+=(s,e)=>{
                 roomSize.SelectedIndex=sizeChoice.SelectedIndex;
                 if(sharing!=null)sharing.RequestedHeight=RequestedHeight;
@@ -224,7 +224,7 @@ namespace PeerDesk.Windows {
             flow.Controls.Add(new Label{Text=UiLocalization.Text("상대에게 보여줄 화면 (연결 전에 선택)"),AutoSize=true});
             var screens=Screen.AllScreens;monitorNames=screens.Select(x=>x.DeviceName).ToArray();monitorChoice.Items.Add(UiLocalization.Text("모든 모니터"));
             foreach(var screen in screens)monitorChoice.Items.Add(screen.DeviceName+" — "+screen.Bounds.Width+"×"+screen.Bounds.Height);
-            monitorChoice.SelectedIndex=0;monitorChoice.Enabled=autoCaptureScope.IsDesktop;flow.Controls.Add(monitorChoice);
+            monitorChoice.SelectedIndex=0;monitorChoice.Enabled=autoCaptureScope.IsDesktop;flow.Controls.Add(SettingsDialog.ChoiceSlot(monitorChoice,true));
             monitorChoice.SelectedIndexChanged+=(s,e)=>{
                 if(monitorUiLoading||!monitorChoice.Enabled)return;
                 if(lifecycleBusy||shutdownBusy||sharing!=null||known.Any(x=>IsLive(x.Status))){monitorUiLoading=true;monitorChoice.SelectedIndex=selectedMonitor;monitorUiLoading=false;experienceWarning.Text=UiLocalization.Text("모니터를 바꾸려면 연결과 요청을 먼저 종료하세요.");return;}

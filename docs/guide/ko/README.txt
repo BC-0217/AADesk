@@ -1,18 +1,18 @@
-AADesk  |  v0.1.0-preview.57  |  한국어
+AADesk  |  v0.1.0-preview.60  |  한국어
 
 Windows용 원격제어와 화면 공유
 
 시험판입니다. 본인 소유이거나 명시적으로 사용 허가를 받은 PC에만 연결하세요.
 
 Windows용 다운로드  ·  AADesk.exe
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/AADesk.exe
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/AADesk.exe
 
 업데이트 내역  ·  다운로드 확인
-https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.57
+https://github.com/BC-0217/AADesk/releases/tag/v0.1.0-preview.60
 
 실행 전에 다운로드한 파일의 SHA-256 값을 공개된 체크섬과 비교하세요.
 Get-FileHash .\AADesk.exe -Algorithm SHA256
-https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.57/SHA256SUMS.txt
+https://github.com/BC-0217/AADesk/releases/download/v0.1.0-preview.60/SHA256SUMS.txt
 
 ──────────────────────────────
 시작하기
@@ -88,6 +88,6 @@ https://github.com/BC-0217/AADesk/blob/main/docs/SERVER_SETUP.md
 https://github.com/BC-0217/AADesk/blob/main/docs/VERIFICATION.md
 
 상세 기술 문서
-https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.57.md
+https://github.com/BC-0217/AADesk/blob/main/docs/RELEASE_NOTES_v0.1.0-preview.60.md
 
 앱 사용에 번역 API 키는 필요하지 않습니다.
